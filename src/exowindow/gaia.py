@@ -18,7 +18,7 @@ import requests
 
 from .instrument import Instrument
 
-ENDPOINT = "https://gea.esac.esa.int/tap-server/tap/sync"
+ENDPOINT = "https://gea.esac.esa.int/tap-server/tap/async"
 MIRROR_ASYNC = "https://gaia.ari.uni-heidelberg.de/tap/async"
 TRANSIENT_HTTP = frozenset({408, 429, 500, 502, 503, 504})
 LOG = logging.getLogger(__name__)
@@ -107,8 +107,8 @@ def parse_response(content: bytes) -> tuple[Star, ...]:
         table = parse_single_table(BytesIO(content)).to_table(use_names_over_ids=True)
     except (ValueError, TypeError, OSError, IndexError, KeyError) as exc:
         raise ValueError("Invalid Gaia VOTable data") from exc
-    if len(table) > LIMIT:
-        raise ValueError("Gaia field exceeds row limit; lower catalogue_faint_g")
+    if len(table) >= LIMIT:
+        raise ValueError("Gaia field reached row limit; lower catalogue_faint_g explicitly")
     if not set(COLUMNS).issubset(table.colnames):
         raise ValueError("Gaia response missing required columns")
     stars = []
@@ -133,60 +133,95 @@ def _transient(exc: requests.RequestException) -> bool:
             and exc.response.status_code in TRANSIENT_HTTP)
 
 
-def _mirror_download(parameters: dict) -> bytes:
-    """Bounded foreground TAP/UWS query on ARI, with no new dependency."""
+def _error_detail(response) -> str:
+    """Bounded single-line server diagnostic, including VOTable INFO errors."""
+    return " ".join(response.text[:1000].split())[:600]
+
+
+def _check_http(response, stage: str) -> None:
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        detail = _error_detail(response)
+        raise requests.HTTPError(f"{stage}: {exc}; response: {detail or '(empty)'}",
+                                 response=response, request=exc.request) from exc
+
+
+def _async_download(endpoint: str, parameters: dict, provider: str,
+                    output_format: str) -> bytes:
+    """Foreground TAP/UWS job; submit, start if needed, poll and clean up."""
     deadline = monotonic() + 300
     with requests.Session() as session:
-        created = session.post(MIRROR_ASYNC, data={**parameters, "PHASE": "RUN",
-                                                   "FORMAT": "votable/td"},
+        created = session.post(endpoint, data={**parameters, "PHASE": "RUN",
+                                               "FORMAT": output_format},
                                timeout=(10, 30), allow_redirects=False)
-        created.raise_for_status()
+        _check_http(created, provider + " submit")
         if created.status_code != 303 or "Location" not in created.headers:
-            raise ValueError("ARI TAP did not return a job redirect")
-        job = urljoin(MIRROR_ASYNC + "/", created.headers["Location"]).rstrip("/")
-        parsed, expected = urlsplit(job), urlsplit(MIRROR_ASYNC)
+            raise ValueError(f"{provider} TAP did not return a job redirect: "
+                             + _error_detail(created))
+        job = urljoin(endpoint + "/", created.headers["Location"]).rstrip("/")
+        parsed, expected = urlsplit(job), urlsplit(endpoint)
+        suffix = parsed.path[len(expected.path)+1:]
         if (parsed.scheme != "https" or parsed.netloc != expected.netloc
                 or not parsed.path.startswith(expected.path + "/")
-                or "/" in parsed.path[len(expected.path)+1:]
-                or not parsed.path[len(expected.path)+1:]
+                or "/" in suffix or suffix in ("", ".", "..")
                 or parsed.query or parsed.fragment):
-            raise ValueError("Unexpected ARI TAP job URL")
-        LOG.info("Gaia ARI asynchronous job: %s", job)
+            raise ValueError(f"Unexpected {provider} TAP job URL")
+        LOG.info("Gaia %s asynchronous job: %s", provider, job)
+        started = False
+        previous = None
         try:
             while monotonic() < deadline:
                 phase = session.get(job + "/phase", timeout=(10, 30))
-                phase.raise_for_status()
+                _check_http(phase, provider + " phase")
                 state = phase.text.strip().upper()
+                if state != previous:
+                    LOG.info("Gaia %s phase: %s", provider, state[:80])
+                    previous = state
                 if state == "COMPLETED":
                     result = session.get(job + "/results/result", timeout=(10, 90))
-                    result.raise_for_status()
+                    _check_http(result, provider + " result")
                     return result.content
-                if state in ("ERROR", "ABORTED", "UNKNOWN", "HELD", "SUSPENDED"):
-                    raise ValueError("ARI Gaia TAP job ended in phase " + state)
+                if state == "ERROR":
+                    error = session.get(job + "/error", timeout=(10, 30))
+                    raise RuntimeError(f"{provider} Gaia TAP job ERROR: "
+                                       + _error_detail(error))
+                if state in ("ABORTED", "UNKNOWN", "HELD", "SUSPENDED"):
+                    raise RuntimeError(f"{provider} Gaia TAP job ended in phase {state}")
                 if state not in ("PENDING", "QUEUED", "EXECUTING"):
-                    raise ValueError("Unexpected ARI TAP phase " + state[:80])
+                    raise ValueError("Unexpected Gaia TAP phase " + state[:80])
+                if state == "PENDING" and not started:
+                    run = session.post(job + "/phase", data={"PHASE": "RUN"},
+                                       timeout=(10, 30), allow_redirects=False)
+                    _check_http(run, provider + " start")
+                    started = True
                 sleep(3)
-            raise TimeoutError("ARI Gaia TAP job exceeded 300-second polling limit")
+            raise TimeoutError(f"{provider} Gaia TAP job exceeded 300-second polling limit")
         finally:
-            # Best-effort cleanup; never let a cleanup error hide the result.
             try:
-                session.delete(job, timeout=(5, 10))
+                session.delete(job, timeout=(5, 10), allow_redirects=False)
             except requests.RequestException:
-                LOG.debug("Could not remove Gaia ARI job %s", job)
+                LOG.debug("Could not remove Gaia %s job %s", provider, job)
+
+
+def _mirror_download(parameters: dict) -> bytes:
+    return _async_download(MIRROR_ASYNC, parameters, "ARI", "votable/td")
 
 
 def _download(adql: str) -> tuple[bytes, str]:
-    parameters = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "votable",
-                  "MAXREC": LIMIT + 1, "QUERY": adql}
+    # The request cap is deliberately not above 50,000; TOP LIMIT+1 and
+    # rejecting both OVERFLOW and exactly LIMIT prevent ambiguous truncation.
+    parameters = {"REQUEST": "doQuery", "LANG": "ADQL",
+                  "MAXREC": LIMIT, "QUERY": adql}
     try:
-        response = requests.post(ENDPOINT, data=parameters, timeout=(10, 90))
-        response.raise_for_status()
-        return response.content, "ESA TAP sync"
+        return _async_download(ENDPOINT, parameters, "ESA", "votable"), "ESA TAP async"
     except requests.RequestException as exc:
         if not _transient(exc):
             raise
         LOG.warning("ESA Gaia query temporarily failed (%s); trying ARI Gaia DR3 async", exc)
-        return _mirror_download(parameters), "ARI TAP async"
+    except (TimeoutError, RuntimeError) as exc:
+        LOG.warning("ESA Gaia asynchronous job failed (%s); trying ARI Gaia DR3 async", exc)
+    return _mirror_download(parameters), "ARI TAP async"
 
 
 def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,

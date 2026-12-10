@@ -91,7 +91,7 @@ def test_cache_no_implicit_network(tmp_path, monkeypatch):
     assert "gaiadr3.gaia_source" in adql
     def fail(*a, **k):
         raise AssertionError("Unexpected network request")
-    monkeypatch.setattr("exowindow.gaia.requests.post",fail)
+    monkeypatch.setattr("exowindow.gaia._download",fail)
     with pytest.raises(FileNotFoundError):
         load_field(tmp_path,0.,0.,p)
     path = cache_path(tmp_path,adql)
@@ -156,7 +156,7 @@ def test_valid_tap_votable_and_atomic_cache(tmp_path, monkeypatch):
         def raise_for_status(self):
             pass
     response = Response()
-    monkeypatch.setattr("exowindow.gaia.requests.post",lambda *a, **k: response)
+    monkeypatch.setattr("exowindow.gaia._download",lambda *a, **k: (response.content, "test"))
     p = Instrument()
     assert load_field(tmp_path,0.,0.,p,refresh=True).stars == stars
     cache = cache_path(tmp_path,query(0.,0.,p))
@@ -175,7 +175,9 @@ def test_esa_timeout_falls_back_to_ari(monkeypatch):
     response = requests.Response()
     response.status_code = 408
     response.url = gaia.ENDPOINT
-    monkeypatch.setattr(gaia.requests, "post", lambda *a, **k: response)
+    def esa(*a, **k):
+        response.raise_for_status()
+    monkeypatch.setattr(gaia, "_async_download", esa)
     seen = []
     def mirror(params):
         seen.append(params)
@@ -183,7 +185,7 @@ def test_esa_timeout_falls_back_to_ari(monkeypatch):
     monkeypatch.setattr(gaia, "_mirror_download", mirror)
     assert gaia._download("SELECT test") == (b"mock-votable", "ARI TAP async")
     assert seen[0]["QUERY"] == "SELECT test"
-    assert seen[0]["MAXREC"] == gaia.LIMIT + 1
+    assert seen[0]["MAXREC"] == gaia.LIMIT
     response.status_code = 400
     with pytest.raises(requests.HTTPError):
         gaia._download("invalid query")
@@ -223,3 +225,27 @@ def test_ari_job_polling(monkeypatch):
     assert gaia._mirror_download({"QUERY": "SELECT test"}) == b"result"
     assert calls == [gaia.MIRROR_ASYNC, job+"/phase", job+"/phase",
                      job+"/results/result", "delete:"+job]
+
+
+def test_esa_async_success(monkeypatch):
+    from exowindow import gaia
+    def async_download(endpoint, params, provider, fmt):
+        assert endpoint == gaia.ENDPOINT
+        assert provider == "ESA"
+        assert fmt == "votable"
+        assert params["MAXREC"] == 50000
+        return b"mock-votable"
+    monkeypatch.setattr(gaia, "_async_download", async_download)
+    assert gaia._download("SELECT test") == (b"mock-votable", "ESA TAP async")
+
+
+def test_http_diagnostic():
+    import requests
+    from exowindow.gaia import _check_http, _transient
+    response = requests.Response()
+    response.status_code = 500
+    response.url = "https://example.invalid/tap/async"
+    response._content = b"Server busy\nTry again"
+    with pytest.raises(requests.HTTPError, match="Server busy Try again") as error:
+        _check_http(response, "submit")
+    assert _transient(error.value)

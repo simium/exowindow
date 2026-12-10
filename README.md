@@ -454,9 +454,11 @@ https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/
 Gaia programmatic access:
 https://www.cosmos.esa.int/web/gaia-users/archive/programmatic-access
 
-Gaia transport: ESA synchronous TAP is attempted first. On HTTP 408, 429,
-500, 502, 503, 504 or connection/timeout errors, the same DR3 ADQL query
-is submitted as a foreground asynchronous TAP job to ARI Heidelberg.
+Gaia transport: ESA asynchronous TAP is attempted first. On HTTP 408, 429,
+500, 502, 503, 504, connection/timeout errors or failed server jobs, the same
+DR3 ADQL query is submitted to ARI Heidelberg asynchronously. Server response
+snippets and phase transitions are logged for diagnosis. Requests cap at 50,000
+rows; a result reaching the cap or reporting overflow is rejected.
 Polling is bounded to 300 seconds (individual HTTP requests have separate
 timeouts); errors and overflow remain explicit. No magnitude/radius cuts are
 silently changed. The successful provider is recorded in the existing cache,
