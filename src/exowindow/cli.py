@@ -61,6 +61,8 @@ def parser() -> argparse.ArgumentParser:
                            help="Import complete original TAP VOTable for one selected field")
     plan.add_argument("--gaia-import-query", type=Path,
                       help="Original exported ADQL file (required with --gaia-import)")
+    plan.add_argument("--gaia-field", choices=("comparison", "full"),
+                      help="Gaia coverage (default: comparison; full includes detector corners)")
     plan.add_argument("--gaia-target-id", help="Override ambiguous Gaia match; requires one planet")
     plan.add_argument("--prep-json", type=Path, help="Export acquisition and comparison data")
     plan.add_argument("--finding-charts", type=Path, help="Export catalogue finding charts as SVG")
@@ -92,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             if bool(args.gaia_import) != bool(args.gaia_import_query):
                 raise ValueError("--gaia-import and --gaia-import-query must be used together")
             if (args.gaia_refresh or args.gaia_query or args.gaia_import
-                    or args.gaia_target_id or args.instrument) and not preparation_requested:
+                    or args.gaia_target_id or args.instrument or args.gaia_field) and not preparation_requested:
                 raise ValueError("Instrument/Gaia options require --prepare, --prep-json or --finding-charts")
             if args.gaia_refresh and args.offline:
                 raise ValueError("--gaia-refresh cannot be combined with --offline")
@@ -101,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
                 config = replace(config, instrument=Instrument())
             if preparation_requested and config.instrument is None:
                 raise ValueError("Select --instrument seestar-s30-pro or configure [instrument]")
+            if args.gaia_field:
+                config = replace(config, instrument=replace(config.instrument, gaia_field=args.gaia_field))
 
         if args.command == "plan" and args.plots:
             try:

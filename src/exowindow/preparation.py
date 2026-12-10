@@ -90,6 +90,8 @@ def assess_field(field: Field, ra: float, dec: float, year: float,
         "warnings": [],
     }
     warnings = result["warnings"]
+    if profile.gaia_field == "comparison":
+        warnings.append("Comparison-field catalogue only: detector corners outside the queried cone are not surveyed.")
     if field.provider.startswith("Manual"):
         warnings.append("Manually imported field: retrieval completeness and query origin are user-attested, not independently verified.")
     # Show the brightest 2000 chart sources (not a complete image).
@@ -203,6 +205,7 @@ def prepare(candidates, config, *, refresh: bool = False,
             "instrument": asdict(profile), "fov_width_deg": profile.fov_width_deg,
             "fov_height_deg": profile.fov_height_deg, "plate_scale_arcsec": profile.plate_scale_arcsec,
             "safe_radius_arcmin": profile.safe_radius_arcmin,
+            "gaia_field": profile.gaia_field, "gaia_query_radius_deg": profile.query_radius_deg,
             "parallactic_angle_span_deg": span,
             "acquisition": profile.acquisition(float((vis.end - vis.start).to_value(u.s))),
             "checklist": list(CHECKLIST),
@@ -223,12 +226,16 @@ def finding_svg(data: dict) -> str:
     half_w = degrees(profile.half_width)*60
     half_h = degrees(profile.half_height)*60
     safe = degrees(tan(np.deg2rad(profile.safe_radius_arcmin/60)))*60
+    surveyed = degrees(tan(np.deg2rad(profile.query_radius_deg)))*60
     extent = max(half_w, half_h) * 1.12
     scale = 275/extent
     cx, cy = 320, 320
     def position(s):
         return cx-s["east_arcmin"]*scale, cy-s["north_arcmin"]*scale
     marks = []
+    coverage = (f'<circle cx="{cx}" cy="{cy}" r="{surveyed*scale:.2f}" fill="none" '
+                'stroke="#64748b" stroke-dasharray="3 4" stroke-width="1.5"/>'
+                if profile.gaia_field == "comparison" else "")
     for s in data["chart_stars"]:
         x, y = position(s)
         if 35 <= x <= 605 and 35 <= y <= 605:
@@ -251,13 +258,13 @@ def finding_svg(data: dict) -> str:
             'fill="#eaf1f7" stroke="#23669d" stroke-width="2"/>'
             f'<circle cx="{cx}" cy="{cy}" r="{safe*scale:.2f}" fill="none" '
             'stroke="#146b53" stroke-dasharray="6 4" stroke-width="2"/>'
-            + "".join(marks) +
+            + coverage + "".join(marks) +
             '<path d="M310 320h20 M320 310v20" stroke="#c04b27" stroke-width="2"/>'
             '<text x="320" y="24" text-anchor="middle" font-size="14">N</text>'
             '<text x="16" y="325" font-size="14">E</text>'
             '<text x="610" y="325" font-size="14">W</text>'
             '<text x="320" y="625" text-anchor="middle" font-size="14">S</text>'
-            '<text x="320" y="648" text-anchor="middle" font-size="12">Blue: nominal PA=0° · dashed: rotation-safe circle</text>'
+            '<text x="320" y="648" text-anchor="middle" font-size="12">Blue: nominal PA=0° · green: safe circle · grey: catalogue boundary (comparison mode)</text>'
             '<text x="320" y="666" text-anchor="middle" font-size="12">Red: pointing center / target · green: candidate comparisons</text>'
             '</g></svg>')
 

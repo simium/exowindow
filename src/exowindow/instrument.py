@@ -20,6 +20,7 @@ class Instrument:
     storage_reserve_fraction: float = 0.20
     # Field query and comparison selection.
     catalogue_faint_g: float = 18.0
+    gaia_field: str = "comparison"
     match_radius_arcsec: float = 8.0
     crowding_arcsec: float = 20.0
     blend_delta_g: float = 4.0
@@ -47,6 +48,8 @@ class Instrument:
             raise ValueError("Invalid storage reserve")
         if not 5 <= self.catalogue_faint_g <= 21:
             raise ValueError("Gaia faint limit must be between G=5 and G=21")
+        if self.gaia_field not in ("comparison", "full"):
+            raise ValueError("gaia_field must be comparison or full")
         if self.query_radius_deg > 5:
             raise ValueError("Field too large for the bounded Gaia cone query")
         if self.max_comparisons > 100:
@@ -84,8 +87,11 @@ class Instrument:
     @property
     def query_radius_deg(self) -> float:
         # Extra border for neighbouring stars and typical position shifts.
-        return degrees(atan(hypot(self.half_width, self.half_height))) + max(
-            0.1, self.crowding_arcsec / 3600 + 0.02)
+        margin = max(0.1, self.crowding_arcsec / 3600 + 0.02)
+        if self.gaia_field == "comparison":
+            # Round outward to 0.05 degrees for stable, practical query sizes.
+            return ceil((self.safe_radius_arcmin / 60 + margin) * 20) / 20
+        return degrees(atan(hypot(self.half_width, self.half_height))) + margin
 
     def acquisition(self, duration_seconds: float) -> dict:
         if not isfinite(duration_seconds) or duration_seconds < 0:

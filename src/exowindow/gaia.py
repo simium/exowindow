@@ -6,7 +6,8 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import logging
-from math import isfinite
+from math import asin, ceil, cos, degrees, floor, isfinite, radians, sin
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
@@ -61,13 +62,75 @@ class Field:
     provider: str = "unknown"
 
 
+def bounding_box(ra: float, dec: float, radius: float):
+    """Conservative spherical cone bounds, rounded outward to 0.01 deg.
+
+    Return declination bounds and one or two RA intervals; no RA constraint
+    if the cone intersects a pole.
+    """
+    if not (0 <= ra < 360 and -90 <= dec <= 90 and 0 < radius <= 5):
+        raise ValueError("Invalid field center or radius")
+    low = max(-90., floor((dec-radius)*100)/100)
+    high = min(90., ceil((dec+radius)*100)/100)
+    if low <= -90 or high >= 90:
+        return low, high, ()
+    span = degrees(asin(min(1., sin(radians(radius))/cos(radians(dec)))))
+    left = floor((ra-span)*100)/100
+    right = ceil((ra+span)*100)/100
+    if left < 0:
+        intervals = ((0., right), (left+360, 360.))
+    elif right >= 360:
+        intervals = ((0., right-360), (left, 360.))
+    else:
+        intervals = ((left, right),)
+    return low, high, intervals
+
+
 def query(ra: float, dec: float, instrument: Instrument) -> str:
-    if not (0 <= ra < 360 and -90 <= dec <= 90):
-        raise ValueError("Invalid field center")
-    return (f"SELECT TOP {LIMIT + 1} {', '.join(COLUMNS)} FROM {TABLE} "
-            f"WHERE 1=CONTAINS(POINT('ICRS', ra, dec), "
-            f"CIRCLE('ICRS', {ra:.10f}, {dec:.10f}, {instrument.query_radius_deg:.10f})) "
-            f"AND phot_g_mean_mag <= {instrument.catalogue_faint_g:.3f}")
+    radius = instrument.query_radius_deg
+    low, high, intervals = bounding_box(ra, dec, radius)
+    clauses = []
+    if intervals:
+        clauses.append("(" + " OR ".join(
+            f"ra BETWEEN {left:.2f} AND {right:.2f}" for left, right in intervals) + ")")
+    clauses.append(f"dec BETWEEN {low:.2f} AND {high:.2f}")
+    clauses.append(f"phot_g_mean_mag <= {instrument.catalogue_faint_g:.3f}")
+    clauses.append("1=CONTAINS(POINT('ICRS', ra, dec), "
+                   f"CIRCLE('ICRS', {ra:.10f}, {dec:.10f}, {radius:.10f}))")
+    return (f"SELECT TOP {LIMIT + 1} {', '.join(COLUMNS)} FROM {TABLE} WHERE "
+            + " AND ".join(clauses))
+
+
+def _equivalent_import_query(source: str, canonical: str, ra: float,
+                             dec: float, instrument: Instrument) -> bool:
+    """Accept exact query or a strictly recognized equivalent rectangular query.
+
+    The latter permits the manually tested single-interval form only, with
+    a rectangle that contains the entire requested cone. Never accept a
+    narrower cone, additional predicates, altered columns, or altered limits.
+    """
+    compact = lambda s: re.sub(r"\s+", "", s).casefold()
+    if compact(source) == compact(canonical):
+        return True
+    num = r"([+-]?\d+(?:\.\d+)?)"
+    prefix = compact(f"SELECT TOP {LIMIT+1} {', '.join(COLUMNS)} FROM {TABLE} WHERE")
+    pattern = (re.escape(prefix) + r"ra between".replace(" ", "") + num +
+               r"and" + num + r"anddecbetween" + num + r"and" + num +
+               r"andphot_g_mean_mag<=" + num +
+               r"and1=contains\(point\('icrs',ra,dec\),circle\('icrs'," +
+               num + "," + num + "," + num + r"\)\)")
+    match = re.fullmatch(pattern, compact(source))
+    if not match:
+        return False
+    left, right, low, high, faint, r, d, radius = map(float, match.groups())
+    expected_radius = instrument.query_radius_deg
+    lo, hi, intervals = bounding_box(ra, dec, expected_radius)
+    return (len(intervals) == 1 and
+            0 <= left <= intervals[0][0] and intervals[0][1] <= right <= 360
+            and -90 <= low <= lo and hi <= high <= 90
+            and abs(r-ra) <= 5e-11 and abs(d-dec) <= 5e-11
+            and abs(radius-expected_radius) <= 5e-11
+            and faint == float(f"{instrument.catalogue_faint_g:.3f}"))
 
 
 def cache_path(directory: Path, adql: str) -> Path:
@@ -245,7 +308,8 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
 
 
 def _save_field(directory: Path, adql: str, stars: tuple[Star, ...],
-                provider: str, *, import_sha256: str | None = None) -> Field:
+                provider: str, *, import_sha256: str | None = None,
+                source_query: str | None = None) -> Field:
     path = cache_path(directory, adql)
     stamp = datetime.now(timezone.utc).isoformat()
     raw = {"schema": SCHEMA, "query": adql, "table": TABLE,
@@ -253,7 +317,8 @@ def _save_field(directory: Path, adql: str, stars: tuple[Star, ...],
            "stars": [asdict(s) for s in stars]}
     if import_sha256 is not None:
         raw["import_sha256"] = import_sha256
-        raw["coverage_attestation"] = "User supplied result of exported query"
+        raw["coverage_attestation"] = "User supplied result of equivalent field query"
+        raw["import_query"] = source_query
     directory.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
@@ -280,7 +345,8 @@ def import_field(directory: Path, ra: float, dec: float, instrument: Instrument,
     status, empty fields and rows outside the expected spatial/magnitude cuts.
     """
     adql = query(ra, dec, instrument)
-    if query_file.read_text(encoding="utf-8").strip() != adql:
+    source_query = query_file.read_text(encoding="utf-8").strip()
+    if not _equivalent_import_query(source_query, adql, ra, dec, instrument):
         raise ValueError("Imported query does not match the selected field/profile; export --gaia-query again")
     content = votable.read_bytes()
     stars = parse_response(content)
@@ -298,4 +364,4 @@ def import_field(directory: Path, ra: float, dec: float, instrument: Instrument,
         raise ValueError("Imported Gaia rows exceed the requested magnitude cutoff")
     return _save_field(directory, adql, stars,
                        "Manual DR3 TAP import (coverage user-attested)",
-                       import_sha256=sha256(content).hexdigest())
+                       import_sha256=sha256(content).hexdigest(), source_query=source_query)

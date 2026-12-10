@@ -500,3 +500,19 @@ in the cache. The snapshot time is import time, not the original download
 time. Invalid imports do not overwrite any cache. Subsequent plans reuse
 the validated cache without the import flags. This path avoids automatic
 TAP calls but cannot make an unavailable archive produce data.
+
+### Optimized comparison field
+
+Default Gaia coverage is now `comparison`: the rotation-safe circle plus a
+crowding/position margin, rounded outward to 0.05 degrees. S30 Pro defaults
+produce radius 1.15 degrees instead of 2.38647 degrees. The full detector
+geometry is unchanged. Choose `--gaia-field full` or `gaia_field = "full"`
+in [instrument] to query the full detector including corners. Each query has
+its own cache key. Both use a spherical bounding rectangle (RA wraparound
+and poles handled) before the exact cone filter. The finding chart labels
+comparison-only coverage and shows its boundary; empty corners are not
+surveyed. Fast execution is not guaranteed. Import accepts the exact exported
+query (ignoring whitespace/case) or a strictly recognized single-rectangle
+query with identical cone, columns, magnitude and row limits and bounds
+containing the canonical rectangle. The supplied query is stored in the cache;
+completeness is still user-attested.

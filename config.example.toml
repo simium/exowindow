@@ -80,3 +80,5 @@ reference_timing_minutes = 5.0
 # max_delta_color = 0.8
 # max_ruwe = 1.4
 # max_comparisons = 12
+
+# gaia_field = "comparison"  # or "full" for detector corners

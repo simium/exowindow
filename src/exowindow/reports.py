@@ -458,6 +458,7 @@ def _preparation_html(data: dict) -> str:
         ("Rotation-safe radius", _number(data["safe_radius_arcmin"], 1, "′")),
         ("Parallactic-angle span", _number(data["parallactic_angle_span_deg"], 1, "°")),
         ("Gaia DR3 field", data["gaia_status"]),
+        ("Gaia coverage", f'{data.get("gaia_field", "unknown")} · {_number(data.get("gaia_query_radius_deg"), 2, "° radius")}'),
         ("Gaia snapshot", data["gaia_snapshot"] or "Unavailable"),
         ("Gaia provider", data.get("gaia_provider") or "Unavailable"),
         ("Target Gaia match", target_label),

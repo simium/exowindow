@@ -299,3 +299,38 @@ def test_manual_cli_options():
     with pytest.raises(SystemExit):
         parser().parse_args(["plan", "--gaia-import", "field.vot",
                              "--gaia-refresh"])
+
+
+def test_optimized_query_geometry():
+    from exowindow.gaia import bounding_box, query
+    p = Instrument()
+    assert p.query_radius_deg == pytest.approx(1.15)
+    assert replace(p, gaia_field="full").query_radius_deg == pytest.approx(2.3864737318)
+    lo, hi, intervals = bounding_box(31.0427614,46.6878512,1.15)
+    assert lo <= 45.5378512 and hi >= 47.8378512
+    assert len(intervals) == 1
+    assert intervals[0][0] >= 29.30 and intervals[0][1] <= 32.80
+    assert len(bounding_box(359.9,0,1.15)[2]) == 2
+    assert len(bounding_box(0.1,0,1.15)[2]) == 2
+    assert bounding_box(42,89.5,1.15)[2] == ()
+    assert " OR " in query(359.9,0,p)
+    assert "ra BETWEEN" not in query(42,89.5,p)
+
+
+def test_manually_optimized_query_equivalence():
+    from exowindow.gaia import query, _equivalent_import_query, COLUMNS
+    ra, dec = 31.0427614,46.6878512
+    p = Instrument()
+    canonical = query(ra,dec,p)
+    source = ("SELECT TOP 50001 " + ", ".join(COLUMNS) +
+              " FROM gaiadr3.gaia_source WHERE ra BETWEEN 29.30 AND 32.80 "
+              "AND dec BETWEEN 45.53 AND 47.85 AND phot_g_mean_mag <= 18.000 "
+              "AND 1 = CONTAINS(POINT('ICRS', ra, dec), "
+              "CIRCLE('ICRS', 31.0427614, 46.6878512, 1.15))")
+    assert _equivalent_import_query(source,canonical,ra,dec,p)
+    for altered in (source.replace("29.30","30.00"),
+                    source.replace("1.15))","1.14))"),
+                    source.replace("18.000","17.000"),
+                    source.replace("TOP 50001","TOP 100"),
+                    source + " AND ruwe < 1.4"):
+        assert not _equivalent_import_query(altered,canonical,ra,dec,p)
