@@ -12,6 +12,7 @@ import numpy as np
 from .config import Config
 from .ephemeris import Transit, predict, target_coord
 from .models import Planet
+from .quality import Quality, evaluate_quality
 from .exoclock import Snapshot
 from .timing import TimingAssessment, assess, name_key
 from .visibility import (Visibility, azimuth_mask, earth_location, evaluate,
@@ -24,7 +25,8 @@ LOG = logging.getLogger(__name__)
 class Candidate:
     transit: Transit
     visibility: Visibility
-    timing: TimingAssessment = TimingAssessment()
+    timing: TimingAssessment
+    quality: Quality
 
 
 def plan(planets: list[Planet], start: Time, end: Time, config: Config,
@@ -93,9 +95,17 @@ def plan(planets: list[Planet], start: Time, end: Time, config: Config,
                     if not config.timing.allow_risk:
                         rejected["event: timing risk"] += 1
                         continue
-                results.append(Candidate(event, vis, timing))
+                quality = evaluate_quality(event, vis, timing, site, config.scoring)
+                if config.scoring.require_moon_separation and not quality.moon_separation_ok:
+                    rejected["event: Moon separation"] += 1
+                    continue
+                results.append(Candidate(event, vis, timing, quality))
             else:
                 rejected[f"event: {vis.status}"] += 1
-    results.sort(key=lambda c: c.transit.mid.tai.jd)
+    if config.scoring.sort_by == "score":
+        results.sort(key=lambda c: (-c.quality.score, c.transit.mid.tai.jd,
+                                    c.transit.planet.name))
+    else:
+        results.sort(key=lambda c: c.transit.mid.tai.jd)
     LOG.info("Found %d candidates", len(results))
     return results, rejected

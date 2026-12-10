@@ -40,3 +40,20 @@ max_disagreement_minutes = 5.0
 max_oc_minutes = 5.0
 max_cache_age_hours = 168.0
 allow_risk = false
+
+[scoring]
+# Relative weights are normalized; zero disables a component.
+depth_weight = 25.0
+brightness_weight = 20.0
+airmass_weight = 20.0
+moon_weight = 15.0
+timing_weight = 10.0
+practicality_weight = 10.0
+preferred_moon_separation_deg = 30.0
+require_moon_separation = false
+sort_by = "time"
+depth_reference_percent = 3.0
+bright_vmag = 8.0
+faint_vmag = 14.0
+reference_observation_hours = 4.0
+reference_timing_minutes = 5.0

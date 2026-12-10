@@ -14,6 +14,7 @@ import numpy as np
 from .config import Config
 from .ephemeris import target_coord
 from .planner import Candidate
+from .quality import COMPONENTS
 
 
 def iso(time: Time, zone: ZoneInfo | timezone) -> str:
@@ -49,6 +50,26 @@ def record(candidate: Candidate, config: Config) -> dict[str, Any]:
         "ttv": p.ttv, "reference": p.reference,
         "default_solution": p.default_solution,
     }
+    quality = candidate.quality
+    finite_airmass = quality.airmass[np.isfinite(quality.airmass)]
+    moon_up = quality.moon_altitude > 0
+    result.update({
+        "airmass_min": float(np.min(finite_airmass)) if finite_airmass.size else None,
+        "airmass_max": float(np.max(finite_airmass)) if finite_airmass.size else None,
+        "airmass_change": float(np.ptp(finite_airmass)) if finite_airmass.size else None,
+        "moon_alt_min_deg": float(np.min(quality.moon_altitude)),
+        "moon_alt_max_deg": float(np.max(quality.moon_altitude)),
+        "moon_separation_min_deg": float(np.min(quality.moon_separation)),
+        "moon_up_separation_min_deg": (
+            float(np.min(quality.moon_separation[moon_up])) if np.any(moon_up) else None),
+        "moon_illumination_max_fraction": float(np.max(quality.moon_illumination)),
+        "moon_interference_max": float(np.max(quality.moon_interference)),
+        "moon_separation_ok": quality.moon_separation_ok,
+        "usable_time_fraction": quality.coverage,
+        "score": quality.score,
+    })
+    for name, value in zip(COMPONENTS, quality.components, strict=True):
+        result["score_" + name] = value
     timing = candidate.timing
     result.update({
         "timing_status": timing.status, "timing_reason": timing.reason,
@@ -75,14 +96,19 @@ def print_table(rows: list[dict[str, Any]]) -> None:
         print("No events match the current constraints.")
         return
     print(f"{'Planet':22} {'Status':13} {'Start local (offset)':25} {'End local (offset)':25} "
-          f"{'V':>5} {'Depth%':>7} {'Alt min':>7} {'σ min':>7} {'Timing':>10}")
+          f"{'V':>5} {'Depth%':>7} {'Alt min':>7} {'σ min':>7} {'Timing':>10} {'X max':>6} {'Moon°':>6} {'Score':>6}")
     for row in rows:
         uncertainty = row["timing_sigma_minutes"]
         sigma = "?" if uncertainty is None else f"{uncertainty:.1f}"
+        x = row["airmass_max"]
+        moon = row["moon_up_separation_min_deg"]
+        x_text = "?" if x is None else f"{x:.2f}"
+        moon_text = "down" if moon is None else f"{moon:.1f}"
         print(f"{row['planet']:22} {row['status']:13} "
               f"{row['start_local']:25} {row['end_local']:25} "
               f"{row['vmag']:5.1f} {row['depth_percent']:7.2f} "
-              f"{row['min_alt_deg']:7.1f} {sigma:>7} {row['timing_status']:>10}")
+              f"{row['min_alt_deg']:7.1f} {sigma:>7} {row['timing_status']:>10} "
+              f"{x_text:>6} {moon_text:>6} {row['score']:6.1f}")
 
 
 RECORD_COLUMNS = [
@@ -98,6 +124,11 @@ RECORD_COLUMNS = [
     "exoclock_oc_minutes", "exoclock_epoch_bjd_tdb", "exoclock_period_days",
     "exoclock_priority", "exoclock_snapshot_utc", "epoch_sigma_days",
     "period_sigma_days", "duration_sigma_hours",
+    "airmass_min", "airmass_max", "airmass_change",
+    "moon_alt_min_deg", "moon_alt_max_deg", "moon_separation_min_deg",
+    "moon_up_separation_min_deg", "moon_illumination_max_fraction",
+    "moon_interference_max", "moon_separation_ok", "usable_time_fraction",
+    "score", *("score_" + name for name in COMPONENTS),
 ]
 
 
@@ -125,16 +156,23 @@ def export_samples(candidates: list[Candidate], path: Path,
     path.parent.mkdir(parents=True, exist_ok=True)
     zone = ZoneInfo(config.observatory.timezone)
     fields = ["planet", "cycle", "utc", "local", "alt_deg", "az_deg",
-              "sun_alt_deg", "valid", "in_transit"]
+              "sun_alt_deg", "valid", "in_transit", "airmass",
+              "moon_alt_deg", "moon_separation_deg", "moon_illumination_fraction",
+              "moon_interference"]
     with path.open("w", encoding="utf-8", newline="") as out:
         writer = csv.writer(out)
         writer.writerow(fields)
         for candidate in candidates:
             event, vis = candidate.transit, candidate.visibility
-            for time, alt, az, sun, valid, inside in zip(
+            q = candidate.quality
+            for time, alt, az, sun, valid, inside, x, ma, ms, mi, mp in zip(
                     vis.times, vis.altitude, vis.azimuth, vis.sun_altitude,
-                    vis.valid, vis.transit_mask, strict=True):
+                    vis.valid, vis.transit_mask, q.airmass, q.moon_altitude,
+                    q.moon_separation, q.moon_illumination, q.moon_interference,
+                    strict=True):
                 writer.writerow([event.planet.name, event.cycle,
                                  iso(time, timezone.utc), iso(time, zone),
                                  f"{alt:.5f}", f"{az:.5f}", f"{sun:.5f}",
-                                 int(valid), int(inside)])
+                                 int(valid), int(inside),
+                                 f"{x:.5f}" if np.isfinite(x) else "",
+                                 f"{ma:.5f}", f"{ms:.5f}", f"{mi:.6f}", f"{mp:.6f}"])
