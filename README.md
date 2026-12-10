@@ -1,6 +1,6 @@
 # ExoWindow — Exoplanet Transit Planner
 
-**Version 0.3.0 — photometric suitability; provisional, not scientifically validated.**
+**Version 0.4.0 — observation plots; provisional, not scientifically validated.**
 
 CLI-first transit planning for ground-based observers with restricted azimuth and
 altitude windows. Designed for small telescopes, including smart telescopes, but
@@ -20,7 +20,8 @@ cp config.example.toml config.local.toml
 
 Python 3.12 or newer is required. Astropy handles astronomical frames and time
 scales, NumPy vectorizes time samples, Requests retrieves CSV, and pytest is used
-for development. No plotting, web server or database dependencies yet.
+for development. Matplotlib is optional for runtime plotting (included in the
+`dev` extra). No web server or database dependencies.
 
 The local config contains precise coordinates and is ignored by Git. Do not
 commit it, even with `git add -f`. Cache and output directories are ignored too.
@@ -297,3 +298,50 @@ Comparison stars, weather, local sky brightness, saturation, field rotation,
 and the actual telescope noise still require manual assessment. Timing risk
 screening remains unchanged. Independent Swarthmore timing validation is
 still outstanding; cross-check predictions before observing.
+
+## v0.4.0: scientific visualization
+
+Install the plotting extra if you have not installed the development extra:
+
+```sh
+python -m pip install -e '.[plots]'
+exowindow --all-ephemerides plan --offline --sort score \
+  --plots output/plots
+```
+
+By default each event gets four plots in both PNG (160 dpi) and SVG. Use
+`--plot-format png` or `--plot-format svg` for one format. The event folder
+contains the target name, UTC midpoint, orbital cycle and a short target-name
+hash, so repeat transits do not overwrite each other. Re-running the same event
+overwrites its existing plots. No plot folder is generated unless requested.
+The renderer is headless (FigureCanvasAgg); no display or GUI is required.
+
+- `altitude`: sampled target altitude, physical altitude limits, preferred
+  altitude, nominal contacts, observation baseline and invalid sample intervals.
+- `sky`: north-up clockwise azimuth polar trajectory, physical accessible
+  annular sector, preferred altitude ring, start/first contact/mid/fourth
+  contact/end markers and valid versus invalid above-horizon samples.
+- `lightcurve`: illustrative normalized flux, using the published depth and
+  first/fourth contact interval. The assumed ingress/egress slopes each occupy
+  10% of the nominal duration; they are not derived from measured contact
+  geometry. No limb darkening, finite-exposure integration or noise is modeled.
+- `conditions`: airmass, target–Moon separation, lunar illumination, Moon and
+  solar altitude with their configured thresholds.
+
+Time charts share a linear elapsed-time coordinate and explicit UTC and local
+tick labels (including local UTC offsets to disambiguate DST). Transit contacts
+are nominal; dashed lines indicate the midpoint and dotted lines the nominal
+first/fourth contacts. Grey/orange shading shows nominal transit and intervals
+where either endpoint fails the existing visibility mask. Shaded uncertainty
+bands use the exported formal 1-sigma values only when available, not an
+independent model-error bound. Actual requested observation bounds include the
+configured baselines and any timing padding. The Moon-separation filter is an
+event-level filter, not part of the geometric validity mask.
+
+Plots reuse the exact planner samples and never recalculate or modify
+ephemerides, scoring or filtering. They are planning illustrations, not
+measurements, and do not replace independent Swarthmore verification. Below-
+horizon sky positions are omitted from the polar diagram (the time plot still
+shows them). Invalid intervals are visualized conservatively from their sampled
+endpoints, not a proof of continuous visibility. Generated plots reveal the
+observing window and observation times; keep them local if those are private.
