@@ -459,6 +459,7 @@ def _preparation_html(data: dict) -> str:
         ("Parallactic-angle span", _number(data["parallactic_angle_span_deg"], 1, "°")),
         ("Gaia DR3 field", data["gaia_status"]),
         ("Gaia snapshot", data["gaia_snapshot"] or "Unavailable"),
+        ("Gaia provider", data.get("gaia_provider") or "Unavailable"),
         ("Target Gaia match", target_label),
         ("Exposure / nominal cadence", f'{a["exposure_seconds"]:g} / {a["cadence_seconds"]:g} s'),
         ("Nominal frames", a["nominal_frames"]),

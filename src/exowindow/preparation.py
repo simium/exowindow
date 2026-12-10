@@ -84,6 +84,7 @@ def assess_field(field: Field, ra: float, dec: float, year: float,
     safe_plane = degrees(tan(np.deg2rad(profile.safe_radius_arcmin/60)))*60
     result: dict[str, Any] = {
         "gaia_status": "available", "gaia_snapshot": field.downloaded_at,
+        "gaia_provider": field.provider,
         "gaia_sources": len(stars), "position_epoch_jyear": year,
         "target_match": None, "comparisons": [], "chart_stars": [],
         "warnings": [],
@@ -188,7 +189,7 @@ def prepare(candidates, config, *, refresh: bool = False,
         field = fields[key]
         year = float(event.mid.tt.jyear)
         if field is None:
-            data = {"gaia_status": "unavailable", "gaia_snapshot": None,
+            data = {"gaia_status": "unavailable", "gaia_snapshot": None, "gaia_provider": None,
                     "gaia_sources": 0, "position_epoch_jyear": year,
                     "target_match": None, "comparisons": [], "chart_stars": [],
                     "warnings": ["No usable Gaia field cache. Run with --gaia-refresh online."]}

@@ -5,9 +5,12 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
+import logging
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic, sleep
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 import numpy as np
@@ -16,6 +19,9 @@ import requests
 from .instrument import Instrument
 
 ENDPOINT = "https://gea.esac.esa.int/tap-server/tap/sync"
+MIRROR_ASYNC = "https://gaia.ari.uni-heidelberg.de/tap/async"
+TRANSIENT_HTTP = frozenset({408, 429, 500, 502, 503, 504})
+LOG = logging.getLogger(__name__)
 TABLE = "gaiadr3.gaia_source"
 LIMIT = 50000
 SCHEMA = 1
@@ -52,6 +58,7 @@ class Star:
 class Field:
     stars: tuple[Star, ...]
     downloaded_at: str
+    provider: str = "unknown"
 
 
 def query(ra: float, dec: float, instrument: Instrument) -> str:
@@ -119,6 +126,69 @@ def parse_response(content: bytes) -> tuple[Star, ...]:
     return tuple(stars)
 
 
+def _transient(exc: requests.RequestException) -> bool:
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+        return True
+    return (isinstance(exc, requests.HTTPError) and exc.response is not None
+            and exc.response.status_code in TRANSIENT_HTTP)
+
+
+def _mirror_download(parameters: dict) -> bytes:
+    """Bounded foreground TAP/UWS query on ARI, with no new dependency."""
+    deadline = monotonic() + 300
+    with requests.Session() as session:
+        created = session.post(MIRROR_ASYNC, data={**parameters, "PHASE": "RUN",
+                                                   "FORMAT": "votable/td"},
+                               timeout=(10, 30), allow_redirects=False)
+        created.raise_for_status()
+        if created.status_code != 303 or "Location" not in created.headers:
+            raise ValueError("ARI TAP did not return a job redirect")
+        job = urljoin(MIRROR_ASYNC + "/", created.headers["Location"]).rstrip("/")
+        parsed, expected = urlsplit(job), urlsplit(MIRROR_ASYNC)
+        if (parsed.scheme != "https" or parsed.netloc != expected.netloc
+                or not parsed.path.startswith(expected.path + "/")
+                or "/" in parsed.path[len(expected.path)+1:]
+                or not parsed.path[len(expected.path)+1:]
+                or parsed.query or parsed.fragment):
+            raise ValueError("Unexpected ARI TAP job URL")
+        LOG.info("Gaia ARI asynchronous job: %s", job)
+        try:
+            while monotonic() < deadline:
+                phase = session.get(job + "/phase", timeout=(10, 30))
+                phase.raise_for_status()
+                state = phase.text.strip().upper()
+                if state == "COMPLETED":
+                    result = session.get(job + "/results/result", timeout=(10, 90))
+                    result.raise_for_status()
+                    return result.content
+                if state in ("ERROR", "ABORTED", "UNKNOWN", "HELD", "SUSPENDED"):
+                    raise ValueError("ARI Gaia TAP job ended in phase " + state)
+                if state not in ("PENDING", "QUEUED", "EXECUTING"):
+                    raise ValueError("Unexpected ARI TAP phase " + state[:80])
+                sleep(3)
+            raise TimeoutError("ARI Gaia TAP job exceeded 300-second polling limit")
+        finally:
+            # Best-effort cleanup; never let a cleanup error hide the result.
+            try:
+                session.delete(job, timeout=(5, 10))
+            except requests.RequestException:
+                LOG.debug("Could not remove Gaia ARI job %s", job)
+
+
+def _download(adql: str) -> tuple[bytes, str]:
+    parameters = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "votable",
+                  "MAXREC": LIMIT + 1, "QUERY": adql}
+    try:
+        response = requests.post(ENDPOINT, data=parameters, timeout=(10, 90))
+        response.raise_for_status()
+        return response.content, "ESA TAP sync"
+    except requests.RequestException as exc:
+        if not _transient(exc):
+            raise
+        LOG.warning("ESA Gaia query temporarily failed (%s); trying ARI Gaia DR3 async", exc)
+        return _mirror_download(parameters), "ARI TAP async"
+
+
 def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
                *, refresh: bool = False) -> Field:
     adql = query(ra, dec, instrument)
@@ -133,16 +203,13 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
         stamp = datetime.fromisoformat(raw["downloaded_at"])
         if stamp.tzinfo is None:
             raise ValueError("Gaia cache timestamp lacks timezone")
-        return Field(stars, raw["downloaded_at"])
-    response = requests.post(ENDPOINT, data={
-        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "votable",
-        "MAXREC": LIMIT + 1, "QUERY": adql,
-    }, timeout=(10, 180))
-    response.raise_for_status()
-    stars = parse_response(response.content)
+        return Field(stars, raw["downloaded_at"], raw.get("provider", "unknown"))
+    content, provider = _download(adql)
+    stars = parse_response(content)
     stamp = datetime.now(timezone.utc).isoformat()
     raw = {"schema": SCHEMA, "query": adql, "table": TABLE,
-           "downloaded_at": stamp, "stars": [asdict(s) for s in stars]}
+           "downloaded_at": stamp, "provider": provider,
+           "stars": [asdict(s) for s in stars]}
     directory.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
@@ -154,4 +221,5 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
-    return Field(stars, stamp)
+    LOG.info("Gaia field cached: %d sources via %s", len(stars), provider)
+    return Field(stars, stamp, provider)

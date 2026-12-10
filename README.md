@@ -453,3 +453,13 @@ Gaia DR3 source schema:
 https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
 Gaia programmatic access:
 https://www.cosmos.esa.int/web/gaia-users/archive/programmatic-access
+
+Gaia transport: ESA synchronous TAP is attempted first. On HTTP 408, 429,
+500, 502, 503, 504 or connection/timeout errors, the same DR3 ADQL query
+is submitted as a foreground asynchronous TAP job to ARI Heidelberg.
+Polling is bounded to 300 seconds (individual HTTP requests have separate
+timeouts); errors and overflow remain explicit. No magnitude/radius cuts are
+silently changed. The successful provider is recorded in the existing cache,
+preparation JSON and HTML; older cache entries show unknown provider.
+Non-transient HTTP errors and invalid VOTables are not silently retried.
+ARI documentation: https://gaia.ari.uni-heidelberg.de/help.html

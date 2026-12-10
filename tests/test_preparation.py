@@ -166,3 +166,60 @@ def test_valid_tap_votable_and_atomic_cache(tmp_path, monkeypatch):
         load_field(tmp_path,0.,0.,p,refresh=True)
     assert cache.read_bytes() == previous
     assert load_field(tmp_path,0.,0.,p).stars == stars
+
+
+def test_esa_timeout_falls_back_to_ari(monkeypatch):
+    import requests
+    from exowindow import gaia
+
+    response = requests.Response()
+    response.status_code = 408
+    response.url = gaia.ENDPOINT
+    monkeypatch.setattr(gaia.requests, "post", lambda *a, **k: response)
+    seen = []
+    def mirror(params):
+        seen.append(params)
+        return b"mock-votable"
+    monkeypatch.setattr(gaia, "_mirror_download", mirror)
+    assert gaia._download("SELECT test") == (b"mock-votable", "ARI TAP async")
+    assert seen[0]["QUERY"] == "SELECT test"
+    assert seen[0]["MAXREC"] == gaia.LIMIT + 1
+    response.status_code = 400
+    with pytest.raises(requests.HTTPError):
+        gaia._download("invalid query")
+    assert len(seen) == 1
+
+
+def test_ari_job_polling(monkeypatch):
+    from exowindow import gaia
+
+    job = gaia.MIRROR_ASYNC + "/123"
+    calls = []
+    class Response:
+        def __init__(self, status=200, text="", content=b"", headers=None):
+            self.status_code, self.text, self.content = status, text, content
+            self.headers = headers or {}
+        def raise_for_status(self):
+            pass
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def post(self, url, **kw):
+            calls.append(url)
+            assert kw["data"]["PHASE"] == "RUN"
+            assert kw["allow_redirects"] is False
+            return Response(303, headers={"Location": job})
+        def get(self, url, **kw):
+            calls.append(url)
+            if url.endswith("/phase"):
+                return Response(text="QUEUED" if calls.count(url) == 1 else "COMPLETED")
+            return Response(content=b"result")
+        def delete(self, url, **kw):
+            calls.append("delete:" + url)
+    monkeypatch.setattr(gaia.requests, "Session", Session)
+    monkeypatch.setattr(gaia, "sleep", lambda _: None)
+    assert gaia._mirror_download({"QUERY": "SELECT test"}) == b"result"
+    assert calls == [gaia.MIRROR_ASYNC, job+"/phase", job+"/phase",
+                     job+"/results/result", "delete:"+job]
