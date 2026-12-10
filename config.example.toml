@@ -1,0 +1,42 @@
+[observatory]
+# Generic example coordinates (Greenwich). Replace in config.local.toml.
+latitude_deg = 51.4779
+longitude_deg = 0.0
+height_m = 0.0
+timezone = "Europe/London"
+az_min_deg = 0.0
+az_max_deg = 360.0
+alt_min_deg = 10.0
+alt_max_deg = 80.0
+telescope = "Example telescope"
+
+[search]
+days = 30
+min_depth_percent = 1.0
+max_vmag = 12.0
+pre_minutes = 30.0
+post_minutes = 30.0
+sample_seconds = 60.0
+max_sun_alt_deg = -12.0
+preferred_min_alt_deg = 30.0
+require_preferred_alt = false
+# Zero means no timing padding; uncertainty is still reported.
+uncertainty_sigma = 0.0
+# Optional limits (uncomment to enable):
+# max_observation_hours = 6.0
+# max_timing_uncertainty_minutes = 20.0
+reject_ttv = true
+require_uncertainty = false
+
+[catalogue]
+cache_path = ".cache/catalogue.csv"
+max_age_hours = 24.0
+# Opt in to alternative BJD-TDB solutions; uses catalogue.all.csv.
+all_ephemerides = false
+
+[timing]
+# Compare with cached ExoClock data when available. No automatic corrections.
+max_disagreement_minutes = 5.0
+max_oc_minutes = 5.0
+max_cache_age_hours = 168.0
+allow_risk = false

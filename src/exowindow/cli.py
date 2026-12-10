@@ -1,0 +1,143 @@
+"""Command-line entry point; no UI-specific logic in the planner."""
+
+import argparse
+from dataclasses import replace
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
+import sys
+
+from .catalogue import load_catalogue
+from .config import load_config
+
+LOG = logging.getLogger(__name__)
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="exowindow", description=__doc__)
+    root.add_argument("--config", type=Path, default=Path("config.local.toml"))
+    root.add_argument("--verbose", action="store_true")
+    root.add_argument("--all-ephemerides", action="store_true",
+                      help="Use alternative BJD-TDB solutions (separate cache)")
+    commands = root.add_subparsers(dest="command", required=True)
+    catalogue = commands.add_parser("catalogue", help="Manage NASA cache")
+    catalogue.add_argument("action", choices=("update", "status"))
+    external = commands.add_parser("exoclock", help="Manage ExoClock comparison cache")
+    external.add_argument("action", choices=("update", "status"))
+    plan = commands.add_parser("plan", help="Predict observable transits")
+    mode = plan.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true")
+    mode.add_argument("--refresh", action="store_true")
+    plan.add_argument("--start", help="ISO timestamp with UTC offset, e.g. "
+                      "2026-12-10T18:00:00+00:00")
+    plan.add_argument("--days", type=float)
+    plan.add_argument("--target", help="Case-insensitive planet name substring")
+    plan.add_argument("--include-partial", action="store_true")
+    plan.add_argument("--allow-timing-risk", action="store_true",
+                      help="Include risky timing models, clearly labelled")
+    plan.add_argument("--csv", type=Path)
+    plan.add_argument("--json", type=Path)
+    plan.add_argument("--samples", type=Path, help="Export sampled trajectories to CSV")
+    return root
+
+
+def parse_start(value: str | None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    result = datetime.fromisoformat(value)
+    if result.tzinfo is None or result.utcoffset() is None:
+        raise ValueError("--start requires an explicit timezone offset or Z")
+    return result.astimezone(timezone.utc)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(levelname)s: %(message)s")
+    try:
+        config = load_config(args.config)
+        if args.all_ephemerides:
+            config = replace(config, catalogue=replace(
+                config.catalogue, all_ephemerides=True))
+        from . import exoclock
+
+        external_path = config.catalogue.cache_path.with_name("exoclock.json")
+        if args.command == "exoclock":
+            external = (exoclock.update(external_path) if args.action == "update"
+                        else exoclock.load(external_path))
+            LOG.info("ExoClock: %d entries, snapshot %s; stale=%s",
+                     len(external.entries), external.downloaded_at.isoformat(),
+                     external.stale(config.timing.max_cache_age_hours))
+            return 0
+        if args.command == "catalogue":
+            snapshot = load_catalogue(config.catalogue,
+                                      offline=args.action == "status",
+                                      refresh=args.action == "update")
+        else:
+            snapshot = load_catalogue(config.catalogue, offline=args.offline,
+                                      refresh=args.refresh)
+        LOG.info("Catalogue: %d rows, %d usable, snapshot %s", snapshot.raw_count,
+                 len(snapshot.planets), snapshot.downloaded_at.isoformat())
+        LOG.info("Catalogue mode: %s; %d unique usable planets; cache %s",
+                 "all BJD-TDB" if config.catalogue.all_ephemerides else "default",
+                 len({p.name for p in snapshot.planets}),
+                 config.catalogue.active_cache_path)
+        for reason, count in snapshot.skipped.most_common():
+            LOG.info("Skipped %d: %s", count, reason)
+        if args.command == "catalogue":
+            return 0
+        from astropy.time import Time, TimeDelta
+        from astropy.utils import iers
+        from .output import export, export_samples, print_table, record
+        from .planner import plan
+
+        # Disable IERS downloads in offline mode; bundled IERS data may be stale.
+        iers.conf.auto_download = not args.offline
+        if args.days is not None:
+            config = replace(config, search=replace(config.search, days=args.days))
+        start = Time(parse_start(args.start), scale="utc")
+        end = start + TimeDelta(config.search.days, format="jd")
+        planets = snapshot.planets
+        if args.target:
+            planets = [p for p in planets if args.target.casefold() in p.name.casefold()]
+        if config.catalogue.all_ephemerides:
+            from .selection import select_ephemerides
+
+            before = len(planets)
+            planets = select_ephemerides(planets, start.tdb.jd, end.tdb.jd)
+            LOG.info("Selected %d solutions from %d usable rows; %d non-default",
+                     len(planets), before,
+                     sum(p.default_solution is False for p in planets))
+        LOG.info("Planning %s to %s UTC; output zone %s", start.isot, end.isot,
+                 config.observatory.timezone)
+        external = None
+        try:
+            external = exoclock.load(external_path)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            LOG.warning("ExoClock unavailable (%s); run exowindow exoclock update", exc)
+        if external and external.stale(config.timing.max_cache_age_hours):
+            LOG.warning("ExoClock snapshot is stale; refresh before observing")
+        if args.allow_timing_risk:
+            config = replace(config, timing=replace(config.timing, allow_risk=True))
+        candidates, rejected = plan(planets, start, end, config,
+                                    include_partial=args.include_partial,
+                                    external=external)
+        rows = [record(candidate, config) for candidate in candidates]
+        print_table(rows)
+        for reason, count in rejected.most_common():
+            LOG.info("Rejected %d: %s", count, reason)
+        if args.csv:
+            export(rows, args.csv, "csv")
+        if args.json:
+            export(rows, args.json, "json")
+        if args.samples:
+            export_samples(candidates, args.samples, config)
+        LOG.warning("Predictions are provisional; cross-check with Swarthmore.")
+        return 0
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, ImportError) as exc:
+        LOG.error("%s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

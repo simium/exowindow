@@ -1,0 +1,244 @@
+# ExoWindow — Exoplanet Transit Planner
+
+**Version 0.2.0 / experimental alternative ephemerides — provisional, not scientifically validated.**
+
+CLI-first transit planning for ground-based observers with restricted azimuth and
+altitude windows. Designed for small telescopes, including smart telescopes, but
+not an instrument-control or photometry pipeline.
+
+## Installation (Ubuntu 24.04)
+
+```sh
+sudo apt install python3 python3-venv git unzip
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e '.[dev]'
+cp config.example.toml config.local.toml
+# Edit config.local.toml with your site, or use your separately supplied file.
+```
+
+Python 3.12 or newer is required. Astropy handles astronomical frames and time
+scales, NumPy vectorizes time samples, Requests retrieves CSV, and pytest is used
+for development. No plotting, web server or database dependencies yet.
+
+The local config contains precise coordinates and is ignored by Git. Do not
+commit it, even with `git add -f`. Cache and output directories are ignored too.
+A user-supplied cache or report located elsewhere must be protected separately.
+
+## Commands
+
+```sh
+exowindow --help
+exowindow catalogue update
+exowindow catalogue status
+exowindow plan
+exowindow plan --offline --days 7
+exowindow plan --offline --target WASP --include-partial
+exowindow plan --offline --start 2026-12-10T20:30:00+01:00 --days 30 \
+  --csv output/events.csv --json output/events.json \
+  --samples output/trajectories.csv
+exowindow --config /path/to/config.local.toml --verbose plan --days 3
+```
+
+`python -m exowindow` is equivalent to `exowindow`. Global options go before the
+subcommand. `--start` is optional (defaults to current UTC time); when given,
+it must include a numeric timezone offset or `Z`. The search interval is defined
+by midpoints in `[start, start + days)` with days measured as 86400 SI seconds.
+Events with requested observation start before the search start are excluded.
+Observations may end after the midpoint search interval. For partial observations,
+the displayed start/end are the **requested** bounds, not a guarantee of usable
+coverage; consult `--samples` to inspect valid portions.
+
+## What the planner does
+
+- Downloads default solutions for confirmed transiting planets from NASA `ps`.
+  Opt-in mode downloads all explicitly BJD-TDB rows, including non-default ones.
+- Keeps the raw CSV snapshot in a local cache; reports its file modification time
+  and rejection counts. A failed automatic refresh may fall back to a cache;
+  explicit refresh fails instead. A bad response cannot overwrite a valid cache.
+- Accepts only explicitly labelled full BJD_TDB epochs. Ambiguous or unsupported
+  time systems, missing required values, and limit/unknown-limit values are
+  excluded and counted rather than guessed. Alternative rows are validated independently.
+- Computes linear transit midpoints and nominal first/fourth contacts in BJD_TDB.
+  Inverts the barycentric correction to obtain topocentric UTC reception times.
+- Propagates approximate epoch and period errors in quadrature, using the larger
+  absolute asymmetric error and assuming zero covariance. Duration uncertainty
+  is included in contact uncertainty when known. Unknown is never reported as 0.
+- Samples the entire interval, including endpoints and exact contacts, at a maximum
+  configurable spacing (default 60 seconds). Uses pressure=0 geometric altitude
+  and clockwise azimuth from true north; supports wraparound and 0–360 degrees.
+- Applies Sun-altitude, physical sky-window, depth and Johnson V limits. Optional
+  duration and timing-uncertainty limits are in TOML. Preferred altitude is reported
+  as a quality flag by default and can be made a hard constraint.
+- By default lists only complete events, sorted chronologically. Optional partial
+  listing also shows full nominal transits without full baselines (`transit-only`).
+- Outputs local timestamps with offsets, UTC timestamps, ICRS target coordinates,
+  timings, source reference, uncertainty, sample visibility and basic diagnostics
+  via terminal, CSV, JSON and optional detailed sample CSV.
+
+## Configuration and offline mode
+
+See `config.example.toml` for the supported fields. The catalogue path is relative
+ to the config file, not the current directory. `--offline` prevents both NASA and
+Astropy IERS network access; it requires an existing NASA cache. For historical
+or future dates, bundled Earth-orientation tables may be less precise or outside
+ their validity interval. Astropy warnings/errors are not suppressed; update
+Astropy and its IERS data before critical observations. Astropy uses its built-in
+solar-system ephemeris for barycentric correction, with no JPL kernel download.
+
+For tighter photometric selection:
+
+```toml
+[search]
+require_preferred_alt = true
+max_timing_uncertainty_minutes = 15.0
+max_observation_hours = 5.0
+uncertainty_sigma = 1.0
+require_uncertainty = true
+```
+
+Merge these keys into your existing `[search]` table (do not duplicate the table).
+Default padding is zero; if positive padding is requested, unknown midpoint
+uncertainty causes rejection. If duration uncertainty is missing, padding uses
+only the known midpoint uncertainty and contact uncertainty remains unknown.
+
+## Tests
+
+```sh
+python -m pytest -ra
+EXOWINDOW_LIVE=1 python -m pytest -m live -v
+```
+
+Unit and synthetic end-to-end tests cover catalogue parsing, caching, uncertainty,
+config validation, time conversion, sampling, visibility classification, wraparound
+and DST. The live test checks the actual NASA response. Synthetic tests are not
+an independent scientific validation. See [docs/validation.md](docs/validation.md).
+
+Build environment result: 19 passed, 2 skipped (Astropy absent, live test opt-in).
+The build sandbox lacked package installation and live network access. The
+astronomy tests, actual TAP retrieval and Swarthmore comparison must be run on a
+networked machine before relying on predictions.
+
+## Limitations and roadmap
+
+M1 is intentionally conservative about data selection. Catalogue freshness is not
+an indicator of ephemeris accuracy. Old linear solutions may be wrong; known TTV
+systems are rejected by default, unknown TTV status is not a guarantee. A 60-second
+sample grid is not proof of continuous visibility between samples. Targets near
+obstruction boundaries should have an additional angular safety margin. Catalogue
+ICRS coordinates are treated as fixed; proper motion and field-of-view footprint
+are not modeled. Site height defaults to 0 m unless specified. No weather,
+refraction, detector response, saturation, comparison-star checks, field rotation,
+Moon or airmass filtering yet. Brightness and transit depth alone cannot establish
+Seestar photometric feasibility.
+
+Next: independent Swarthmore validation; reference selection and additional time
+systems; lunar separation/illumination, airmass and transparent ranking; then HTML,
+ICS, plots and eventually a web interface. No GUI until validation is complete.
+
+## Official references
+
+- NASA TAP: https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html
+- NASA PS schema: https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html
+- NASA transit caveats: https://exoplanet.ipac.caltech.edu/docs/transit/transit_tips_troubleshoot.html
+- Astropy time: https://docs.astropy.org/en/stable/time/
+- Swarthmore Transit Finder: https://astro.swarthmore.edu/transits/transits.cgi
+
+MIT license. NASA catalogue data remain subject to the source archive's own
+attribution and data-use terms; no live catalogue is distributed in this package.
+
+## Experimental multiple-ephemeris mode (0.2.0)
+
+```sh
+exowindow --all-ephemerides catalogue update
+exowindow --all-ephemerides catalogue status
+exowindow --all-ephemerides plan --offline --days 30 --json output/all.json
+```
+
+The global flag precedes the subcommand. Alternatively set `all_ephemerides = true`
+under `[catalogue]` in the local TOML. The alternative cache is formed by inserting
+`.all` before the configured cache extension (default `.cache/catalogue.all.csv`).
+The original default cache and the existing local configuration are untouched.
+The experimental diagnostic CSV from earlier is not a full-schema cache.
+
+The all-mode query uses `ps`, `tran_flag=1`, and the literal `BJD-TDB` time-system
+label. All other data checks run locally. Duplicate planet names are expected.
+One complete source row is selected per planet before photometric or geometric
+filtering. Selection minimizes a conservative bound on propagated timing
+uncertainty over the requested date range, assuming zero epoch-period covariance.
+The approximate selection range uses terrestrial TDB JD endpoints expanded by
+0.01 day on each side to cover barycentric light time, and floor/ceil cycle bounds.
+Actual predictions and per-event uncertainties still use the original exact engine.
+Known uncertainties rank above unknown ones; ties prefer the NASA default then
+reference epoch nearest the search midpoint, not necessarily publication date.
+If any downloaded row for a planet has a positive TTV flag, all its usable rows
+are marked TTV. Flags in rows outside this query are not inspected.
+
+Exports include `default_solution` and source reference. There is no mixing of
+periods, epochs, durations or other data from different rows. In this conservative
+release, a row lacking depth, magnitude, duration or coordinates is excluded even
+if its period and epoch are valid. A different row might pass photometric filters
+when the selected row does not; the selector does not optimize for visibility or
+depth. No ephemeris disagreement, covariance or nonlinear TTV model is implemented.
+
+Compare both modes with a fixed `--start` and identical search configuration.
+Swarthmore validation is still required, especially for newly selected ephemerides.
+
+## v0.2.1: conservative timing screening
+
+The planner remains a linear BJD_TDB model. It now screens visible events
+against a small, literature-backed list of known nonlinear systems and a
+locally cached ExoClock catalogue. WASP-12 b is blocked by default even if the
+NASA row has `ttv_flag=0`: see Yee et al. (2020),
+https://doi.org/10.3847/2041-8213/ab5c16. No quadratic ephemeris is fitted or
+applied in this release.
+
+Refresh the complementary catalogue explicitly (no change to NASA caches):
+
+```bash
+exowindow exoclock update
+exowindow exoclock status
+exowindow --all-ephemerides plan --offline --days 30 --json output/screened.json
+```
+
+The ExoClock snapshot is stored next to the NASA cache as `exoclock.json`.
+Plans never download it automatically. If missing, malformed or older than
+seven days, the planner can continue offline; comparisons with stale data
+cannot receive the `compared` status. Refresh shortly before observing.
+The cache is refreshed atomically only after successful parsing. Documentation
+and field definitions: https://www.exoclock.space/database/planets .
+The API is intended for Ariel targets and does not cover every NASA planet.
+Name matching ignores whitespace and case but preserves punctuation and
+component identifiers; unmatched names are not guessed.
+
+Timing states in the terminal and exports:
+
+- `compared`: a fresh matched external linear prediction and available O-C
+  pass the configured thresholds, and NASA TTV is explicitly false. This is
+  not a guarantee of accuracy or an independent UTC conversion validation.
+- `unchecked`: no match, stale data, missing usable O-C, or unknown NASA TTV.
+  These events remain visible to the user and require manual review.
+- `risk`: known nonlinear target, NASA TTV, incompatible periods (over 0.1%),
+  large difference between predicted midpoints, ExoClock ALERT priority, or
+  large absolute reported O-C. Risky events are logged and excluded by default.
+
+Thresholds (minutes) are configurable in an optional `[timing]` section.
+The defaults are 5 minutes for absolute midpoint disagreement, 5 minutes for
+absolute O-C and 168 hours for snapshot age. Stale known risks still block.
+`--allow-timing-risk` on `plan` deliberately restores flagged events with risk
+labels for inspection; it does not override the separate NASA `reject_ttv`
+setting. No O-C is treated as an automatic correction; no API special science
+flag is assumed because it is not listed in the documented JSON fields.
+The known nonlinear list is intentionally incomplete.
+
+For amateur planning, consider `[search]` `uncertainty_sigma = 2.0`,
+`max_timing_uncertainty_minutes = 15.0`, and `require_uncertainty = true`,
+with 30–60 minute out-of-transit baselines. This pads before visibility checks;
+it is not a bound on model error. Your current settings remain unchanged.
+
+The CSV/JSON now include timing state, reasons, external epoch/period/O-C,
+snapshot time and conservative input parameter uncertainties. External
+linear midpoints are compared in BJD_TDB, not rounded UTC. The original NASA
+solution is never silently replaced. See `docs/validation.md` for the
+remaining independent Swarthmore comparison.
