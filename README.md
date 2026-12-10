@@ -1,6 +1,6 @@
 # ExoWindow — Exoplanet Transit Planner
 
-**Version 0.4.0 — observation plots; provisional, not scientifically validated.**
+**Version 0.5.0 — offline observing reports; provisional, not scientifically validated.**
 
 CLI-first transit planning for ground-based observers with restricted azimuth and
 altitude windows. Designed for small telescopes, including smart telescopes, but
@@ -345,3 +345,39 @@ horizon sky positions are omitted from the polar diagram (the time plot still
 shows them). Invalid intervals are visualized conservatively from their sampled
 endpoints, not a proof of continuous visibility. Generated plots reveal the
 observing window and observation times; keep them local if those are private.
+
+## v0.5.0: offline HTML dashboard and calendar
+
+```sh
+exowindow --all-ephemerides plan --offline --sort score \
+  --html output/report.html --ics output/observations.ics
+xdg-open output/report.html
+```
+
+The report is a single HTML file with inline CSS/JavaScript, a sortable and
+filterable candidate table, detailed local and UTC contact times, coordinates,
+timing provenance, score components, observing conditions and individual
+calendar downloads. No web server, external assets or internet are needed.
+When the existing optional Matplotlib extra is installed, all four plots
+are embedded as PNG data URLs; otherwise the report explicitly notes the
+absence of charts. Use `--html-no-charts` to skip rendering. Separate
+`--plots` exports are independent and optional. No new dependencies.
+
+Calendar export follows RFC 5545 (https://www.rfc-editor.org/rfc/rfc5545):
+UTC DTSTART/DTEND, CRLF endings, escaped text, folded UTF-8 content lines and
+stable UIDs for identical planet/midpoint predictions. A changed predicted
+midpoint may produce a different UID; remove superseded calendar entries
+manually. Events are TENTATIVE and include requested baselines and padding.
+Complete candidates with no timing-risk flag are exported by default;
+unchecked timing is explicitly labelled. Partial/transit-only or timing-risk
+candidates are excluded unless `--ics-include-all` is requested; that option
+also enables their individual download links in HTML. These calendar options
+do not restore candidates excluded by planning: use the existing diagnostic
+flags to include them in the plan first. No calendar account is modified;
+import the ICS file yourself. There are no automatic reminders.
+
+HTML and calendar files may reveal observing times, target positions, telescope
+or sky-window information. Keep these local if private. Precise site latitude,
+longitude and height are not included as explicit fields. The dashboard is
+a snapshot, not a live forecast; re-run before observing and cross-check
+with Swarthmore. Scores and illustrative plots are not measured photometry.

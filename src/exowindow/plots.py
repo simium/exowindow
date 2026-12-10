@@ -4,6 +4,7 @@ from datetime import timezone, tzinfo
 from hashlib import sha256
 from pathlib import Path
 import re
+from textwrap import wrap
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -77,11 +78,24 @@ def _figure(candidate: Candidate, config: Config, subtitle: str,
     event = candidate.transit
     zone = ZoneInfo(config.observatory.timezone)
     mid = event.mid.utc.to_datetime(timezone=zone)
-    fig.suptitle(
-        f"{event.planet.name} | {mid:%Y-%m-%d %H:%M %Z}\n"
-        f"{subtitle} | {candidate.visibility.status} | "
+    # Separate the subject, plot type and status into short lines. On narrow
+    # figures, wrap long catalogue names as well as unusually long subtitles.
+    width = max(24, int(size[0] * 6))
+    lines = (
+        f"{event.planet.name} | {mid:%Y-%m-%d %H:%M %Z}",
+        subtitle,
+        f"{candidate.visibility.status} | "
         f"score {candidate.quality.score:.1f}/100 | timing {candidate.timing.status}",
-        fontsize=12, fontweight="semibold")
+    )
+    title = fig.suptitle(
+        "\n".join(part for line in lines for part in wrap(line, width=width)),
+        fontsize=12, fontweight="semibold", parse_math=False)
+    # Character counts alone do not account for different glyph widths.
+    # Measure with Agg and shrink only if a line still exceeds the canvas.
+    available = fig.bbox.width * 0.94
+    actual = title.get_window_extent(fig.canvas.get_renderer()).width
+    if actual > available:
+        title.set_fontsize(title.get_fontsize() * available / actual)
     return fig
 
 

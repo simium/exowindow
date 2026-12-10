@@ -126,3 +126,37 @@ def test_cli_plot_options():
     args = parser().parse_args(["plan", "--plots", "output/plots", "--plot-format", "svg"])
     assert args.plots == Path("output/plots")
     assert args.plot_format == "svg"
+
+
+def test_html_embedded_charts(sample, tmp_path):
+    import base64
+    import re
+    from exowindow.output import record
+    from exowindow.reports import export_html
+
+    candidate, config = sample
+    row = record(candidate, config)
+    path = tmp_path / "report.html"
+    assert export_html([row], [candidate], config, path)
+    images = re.findall(r'src="data:image/png;base64,([^"]+)"', path.read_text())
+    assert len(images) == 4
+    assert all(base64.b64decode(image).startswith(b"\x89PNG\r\n\x1a\n")
+               for image in images)
+
+
+@pytest.mark.parametrize("name", ["HAT-P-32 b", "W" * 75 + " b"])
+def test_sky_title_fits_canvas(sample, name):
+    candidate, config = sample
+    candidate = replace(candidate, transit=replace(
+        candidate.transit, planet=replace(candidate.transit.planet, name=name)))
+    fig = sky_plot(candidate, config)
+    try:
+        fig.canvas.draw()
+        title = next(text for text in fig.texts if "Sky trajectory" in text.get_text())
+        bounds = title.get_window_extent(fig.canvas.get_renderer())
+        assert bounds.x0 >= 0
+        assert bounds.x1 <= fig.bbox.width
+        assert bounds.y0 >= 0
+        assert bounds.y1 <= fig.bbox.height
+    finally:
+        fig.clear()
