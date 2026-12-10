@@ -126,3 +126,19 @@ def test_cli_plot_options():
     args = parser().parse_args(["plan", "--plots", "output/plots", "--plot-format", "svg"])
     assert args.plots == Path("output/plots")
     assert args.plot_format == "svg"
+
+
+def test_html_embedded_charts(sample, tmp_path):
+    import base64
+    import re
+    from exowindow.output import record
+    from exowindow.reports import export_html
+
+    candidate, config = sample
+    row = record(candidate, config)
+    path = tmp_path / "report.html"
+    assert export_html([row], [candidate], config, path)
+    images = re.findall(r'src="data:image/png;base64,([^"]+)"', path.read_text())
+    assert len(images) == 4
+    assert all(base64.b64decode(image).startswith(b"\x89PNG\r\n\x1a\n")
+               for image in images)

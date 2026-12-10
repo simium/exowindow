@@ -43,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--plots", type=Path, help="Export observation plots to a directory")
     plan.add_argument("--plot-format", choices=("png", "svg", "both"),
                       default="both", help="Plot file format (default: both)")
+    plan.add_argument("--html", type=Path, help="Export a self-contained HTML report")
+    plan.add_argument("--html-no-charts", action="store_true",
+                      help="Skip embedded plots in the HTML report")
+    plan.add_argument("--ics", type=Path, help="Export tentative calendar events")
+    plan.add_argument("--ics-include-all", action="store_true",
+                      help="Also export partial and timing-risk candidates")
     return root
 
 
@@ -151,6 +157,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.plots:
             paths = export_plots(candidates, config, args.plots, args.plot_format)
             LOG.info("Wrote %d plot files to %s", len(paths), args.plots)
+        if args.html or args.ics:
+            from .reports import export_html, export_calendar
+
+            generated = datetime.now(timezone.utc)
+            if args.html:
+                embedded = export_html(
+                    rows, candidates, config, args.html,
+                    charts=not args.html_no_charts,
+                    include_all=args.ics_include_all, generated_at=generated,
+                    search_start=start.utc.isot + "Z",
+                    search_end=end.utc.isot + "Z",
+                    catalogue_snapshot=snapshot.downloaded_at.isoformat(),
+                    external_snapshot=external.downloaded_at.isoformat() if external else None,
+                )
+                if rows and not embedded and not args.html_no_charts:
+                    LOG.warning("HTML report has no embedded charts; install .[plots]")
+                LOG.info("Wrote HTML report to %s", args.html)
+            if args.ics:
+                count = export_calendar(rows, args.ics, include_all=args.ics_include_all,
+                                        generated_at=generated)
+                LOG.info("Wrote %d tentative calendar events to %s", count, args.ics)
         LOG.warning("Predictions are provisional; cross-check with Swarthmore.")
         return 0
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, ImportError) as exc:
