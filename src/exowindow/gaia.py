@@ -233,7 +233,7 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
         if raw["schema"] != SCHEMA or raw["query"] != adql or raw["table"] != TABLE:
             raise ValueError("Gaia cache metadata mismatch; refresh explicitly")
         stars = tuple(Star(**s) for s in raw["stars"])
-        if len(stars) > LIMIT or len({s.source_id for s in stars}) != len(stars):
+        if len(stars) >= LIMIT or len({s.source_id for s in stars}) != len(stars):
             raise ValueError("Invalid Gaia cache size or duplicate IDs")
         stamp = datetime.fromisoformat(raw["downloaded_at"])
         if stamp.tzinfo is None:
@@ -241,10 +241,19 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
         return Field(stars, raw["downloaded_at"], raw.get("provider", "unknown"))
     content, provider = _download(adql)
     stars = parse_response(content)
+    return _save_field(directory, adql, stars, provider)
+
+
+def _save_field(directory: Path, adql: str, stars: tuple[Star, ...],
+                provider: str, *, import_sha256: str | None = None) -> Field:
+    path = cache_path(directory, adql)
     stamp = datetime.now(timezone.utc).isoformat()
     raw = {"schema": SCHEMA, "query": adql, "table": TABLE,
            "downloaded_at": stamp, "provider": provider,
            "stars": [asdict(s) for s in stars]}
+    if import_sha256 is not None:
+        raw["import_sha256"] = import_sha256
+        raw["coverage_attestation"] = "User supplied result of exported query"
     directory.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
@@ -258,3 +267,35 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
             temp.unlink(missing_ok=True)
     LOG.info("Gaia field cached: %d sources via %s", len(stars), provider)
     return Field(stars, stamp, provider)
+
+
+
+def import_field(directory: Path, ra: float, dec: float, instrument: Instrument,
+                 votable: Path, query_file: Path) -> Field:
+    """Import an original TAP response for the exact exported field query.
+
+    The user attests that the file is the complete, unmodified result of the
+    supplied query. Membership can be checked, completeness cannot be proven
+    from the rows alone. Require TAP QUERY_STATUS=OK; reject overflow, missing
+    status, empty fields and rows outside the expected spatial/magnitude cuts.
+    """
+    adql = query(ra, dec, instrument)
+    if query_file.read_text(encoding="utf-8").strip() != adql:
+        raise ValueError("Imported query does not match the selected field/profile; export --gaia-query again")
+    content = votable.read_bytes()
+    stars = parse_response(content)
+    if not stars:
+        raise ValueError("Cannot import an empty Gaia field for a known target")
+    r = np.deg2rad([s.ra for s in stars])
+    d = np.deg2rad([s.dec for s in stars])
+    r0, d0 = np.deg2rad([ra, dec])
+    hav = np.sin((d-d0)/2)**2 + np.cos(d)*np.cos(d0)*np.sin((r-r0)/2)**2
+    distance_deg = np.rad2deg(2*np.arcsin(np.sqrt(np.clip(hav, 0, 1))))
+    if np.any(distance_deg > instrument.query_radius_deg + 1e-6):
+        raise ValueError("Imported Gaia rows outside the requested cone")
+    faint_limit = float(f"{instrument.catalogue_faint_g:.3f}")
+    if any(s.g > faint_limit + 1e-5 for s in stars):
+        raise ValueError("Imported Gaia rows exceed the requested magnitude cutoff")
+    return _save_field(directory, adql, stars,
+                       "Manual DR3 TAP import (coverage user-attested)",
+                       import_sha256=sha256(content).hexdigest())

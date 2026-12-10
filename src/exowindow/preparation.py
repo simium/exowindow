@@ -90,6 +90,8 @@ def assess_field(field: Field, ra: float, dec: float, year: float,
         "warnings": [],
     }
     warnings = result["warnings"]
+    if field.provider.startswith("Manual"):
+        warnings.append("Manually imported field: retrieval completeness and query origin are user-attested, not independently verified.")
     # Show the brightest 2000 chart sources (not a complete image).
     visible = np.flatnonzero(np.isfinite(rad) & (rad <= degrees(
         tan(np.deg2rad(profile.query_radius_deg)))*60))
@@ -192,7 +194,7 @@ def prepare(candidates, config, *, refresh: bool = False,
             data = {"gaia_status": "unavailable", "gaia_snapshot": None, "gaia_provider": None,
                     "gaia_sources": 0, "position_epoch_jyear": year,
                     "target_match": None, "comparisons": [], "chart_stars": [],
-                    "warnings": ["No usable Gaia field cache. Run with --gaia-refresh online."]}
+                    "warnings": ["No usable Gaia field cache. Use --gaia-refresh online or --gaia-query and --gaia-import offline."]}
         else:
             data = assess_field(field, *key, year, profile, target_id)
         span = rotation_span(vis.altitude, vis.azimuth, config.observatory.latitude_deg)

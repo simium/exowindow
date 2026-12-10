@@ -465,3 +465,38 @@ silently changed. The successful provider is recorded in the existing cache,
 preparation JSON and HTML; older cache entries show unknown provider.
 Non-transient HTTP errors and invalid VOTables are not silently retried.
 ARI documentation: https://gaia.ari.uni-heidelberg.de/help.html
+
+### Manual Gaia field acquisition (no TAP requests from ExoWindow)
+
+When archive requests time out, export the exact ADQL from an offline plan:
+
+```sh
+exowindow --all-ephemerides plan --offline --target "HAT-P-32 b" \
+  --instrument seestar-s30-pro --prepare --gaia-query output/field.adql
+```
+
+Open https://gea.esac.esa.int/archive/ and sign in if possible. In Search /
+Advanced (ADQL), paste the entire exported query unchanged. Execute it as
+an asynchronous job. Download the original complete TAP VOTable result,
+with no additional row limit or filtering, as output/field.vot. Other DR3
+TAP clients can be used if they retain the original QUERY_STATUS metadata.
+A TOPCAT re-export that strips TAP status is not accepted. The import needs
+a successful QUERY_STATUS and rejects overflow, missing columns, empty
+fields, and rows outside the requested cone/magnitude limit.
+
+```sh
+exowindow --all-ephemerides plan --offline --target "HAT-P-32 b" \
+  --instrument seestar-s30-pro --prepare \
+  --gaia-import output/field.vot --gaia-import-query output/field.adql \
+  --prep-json output/preparation.json --html output/report.html
+```
+
+Use the same instrument and ephemeris selection as when exporting the query.
+The query must match exactly. By supplying the file you attest it is the
+unmodified complete result of that query. The importer checks membership,
+not catalogue completeness or authenticity; manual provenance is explicitly
+labelled in the cache and report. The SHA-256 of the original file is stored
+in the cache. The snapshot time is import time, not the original download
+time. Invalid imports do not overwrite any cache. Subsequent plans reuse
+the validated cache without the import flags. This path avoids automatic
+TAP calls but cannot make an unavailable archive produce data.

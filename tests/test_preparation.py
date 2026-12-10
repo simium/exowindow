@@ -249,3 +249,53 @@ def test_http_diagnostic():
     with pytest.raises(requests.HTTPError, match="Server busy Try again") as error:
         _check_http(response, "submit")
     assert _transient(error.value)
+
+
+
+def test_manual_field_import_and_rejections(tmp_path, monkeypatch):
+    from exowindow import gaia
+
+    profile = Instrument()
+    adql = gaia.query(0., 0., profile)
+    q = tmp_path / "field.adql"
+    q.write_text(adql + "\n")
+    v = tmp_path / "field.vot"
+    v.write_bytes(b"mock original VOTable")
+    directory = tmp_path / "cache"
+    stars = (star(1, 359.9), star(2, 0.1))
+    monkeypatch.setattr(gaia, "parse_response", lambda _: stars)
+    def no_network(*args, **kwargs):
+        raise AssertionError("manual import must not contact TAP")
+    monkeypatch.setattr(gaia, "_download", no_network)
+    result = gaia.import_field(directory, 0., 0., profile, v, q)
+    assert result.stars == stars
+    assert "user-attested" in result.provider
+    assert gaia.load_field(directory, 0., 0., profile) == result
+    cache = gaia.cache_path(directory, adql)
+    previous = cache.read_bytes()
+    assert len(json.loads(previous)["import_sha256"]) == 64
+    q.write_text("SELECT TOP 2 * FROM gaiadr3.gaia_source")
+    with pytest.raises(ValueError, match="does not match"):
+        gaia.import_field(directory, 0., 0., profile, v, q)
+    q.write_text(adql)
+    monkeypatch.setattr(gaia, "parse_response", lambda _: (star(3, 10.),))
+    with pytest.raises(ValueError, match="outside"):
+        gaia.import_field(directory, 0., 0., profile, v, q)
+    monkeypatch.setattr(gaia, "parse_response", lambda _: (star(4, 0., g=19.),))
+    with pytest.raises(ValueError, match="magnitude"):
+        gaia.import_field(directory, 0., 0., profile, v, q)
+    monkeypatch.setattr(gaia, "parse_response", lambda _: ())
+    with pytest.raises(ValueError, match="empty"):
+        gaia.import_field(directory, 0., 0., profile, v, q)
+    assert cache.read_bytes() == previous
+
+
+def test_manual_cli_options():
+    args = parser().parse_args(["plan", "--offline", "--prepare",
+                                "--gaia-import", "field.vot",
+                                "--gaia-import-query", "field.adql"])
+    assert args.gaia_import == Path("field.vot")
+    assert args.gaia_import_query == Path("field.adql")
+    with pytest.raises(SystemExit):
+        parser().parse_args(["plan", "--gaia-import", "field.vot",
+                             "--gaia-refresh"])

@@ -52,8 +52,15 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--prepare", action="store_true", help="Prepare observation acquisition")
     plan.add_argument("--instrument", choices=("seestar-s30-pro",),
                       help="Select nominal instrument profile instead of TOML profile")
-    plan.add_argument("--gaia-refresh", action="store_true",
-                      help="Explicitly download Gaia DR3 fields (not with --offline)")
+    gaia_mode = plan.add_mutually_exclusive_group()
+    gaia_mode.add_argument("--gaia-refresh", action="store_true",
+                           help="Explicitly download Gaia DR3 fields (not with --offline)")
+    gaia_mode.add_argument("--gaia-query", type=Path,
+                           help="Export exact DR3 ADQL for one selected field")
+    gaia_mode.add_argument("--gaia-import", type=Path,
+                           help="Import complete original TAP VOTable for one selected field")
+    plan.add_argument("--gaia-import-query", type=Path,
+                      help="Original exported ADQL file (required with --gaia-import)")
     plan.add_argument("--gaia-target-id", help="Override ambiguous Gaia match; requires one planet")
     plan.add_argument("--prep-json", type=Path, help="Export acquisition and comparison data")
     plan.add_argument("--finding-charts", type=Path, help="Export catalogue finding charts as SVG")
@@ -82,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "plan":
             preparation_requested = args.prepare or args.prep_json or args.finding_charts
-            if (args.gaia_refresh or args.gaia_target_id or args.instrument) and not preparation_requested:
+            if bool(args.gaia_import) != bool(args.gaia_import_query):
+                raise ValueError("--gaia-import and --gaia-import-query must be used together")
+            if (args.gaia_refresh or args.gaia_query or args.gaia_import
+                    or args.gaia_target_id or args.instrument) and not preparation_requested:
                 raise ValueError("Instrument/Gaia options require --prepare, --prep-json or --finding-charts")
             if args.gaia_refresh and args.offline:
                 raise ValueError("--gaia-refresh cannot be combined with --offline")
@@ -187,6 +197,23 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("Invalid Gaia target source ID")
             if args.gaia_target_id and not args.gaia_target_id.isdigit():
                 raise ValueError("Invalid Gaia target source ID")
+            if args.gaia_query or args.gaia_import:
+                from .gaia import query, import_field
+
+                fields = {(c.transit.planet.name, c.transit.planet.ra_deg,
+                           c.transit.planet.dec_deg) for c in candidates}
+                if len(fields) != 1:
+                    raise ValueError("Gaia query export/import requires exactly one selected planet field")
+                _, ra, dec = fields.pop()
+                if args.gaia_query:
+                    args.gaia_query.parent.mkdir(parents=True, exist_ok=True)
+                    args.gaia_query.write_text(query(ra, dec, config.instrument) + "\n",
+                                               encoding="utf-8")
+                    LOG.info("Wrote exact Gaia ADQL to %s", args.gaia_query)
+                else:
+                    import_field(config.catalogue.cache_path.parent / "gaia",
+                                 ra, dec, config.instrument, args.gaia_import,
+                                 args.gaia_import_query)
             preparation = prepare(candidates, config, refresh=args.gaia_refresh,
                                   target_id=args.gaia_target_id)
             for item in preparation:
