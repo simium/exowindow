@@ -1,6 +1,6 @@
 # ExoWindow — Exoplanet Transit Planner
 
-**Version 0.2.0 / experimental alternative ephemerides — provisional, not scientifically validated.**
+**Version 0.3.0 — photometric suitability; provisional, not scientifically validated.**
 
 CLI-first transit planning for ground-based observers with restricted azimuth and
 altitude windows. Designed for small telescopes, including smart telescopes, but
@@ -130,7 +130,7 @@ obstruction boundaries should have an additional angular safety margin. Catalogu
 ICRS coordinates are treated as fixed; proper motion and field-of-view footprint
 are not modeled. Site height defaults to 0 m unless specified. No weather,
 refraction, detector response, saturation, comparison-star checks, field rotation,
-Moon or airmass filtering yet. Brightness and transit depth alone cannot establish
+physical sky-background or instrument-specific noise model. Brightness and transit depth alone cannot establish
 Seestar photometric feasibility.
 
 Next: independent Swarthmore validation; reference selection and additional time
@@ -242,3 +242,58 @@ snapshot time and conservative input parameter uncertainties. External
 linear midpoints are compared in BJD_TDB, not rounded UTC. The original NASA
 solution is never silently replaced. See `docs/validation.md` for the
 remaining independent Swarthmore comparison.
+
+## v0.3.0: photometric suitability
+
+```sh
+exowindow --all-ephemerides plan --offline --days 30 --sort score \
+  --csv output/ranked.csv --json output/ranked.json \
+  --samples output/ranked-trajectories.csv
+```
+
+No extra dependencies or catalogue refresh are required. The optional
+`[scoring]` table in config.example.toml documents all defaults. Existing
+configurations still work; chronological ordering remains the default.
+Set `sort_by = "score"` or use `--sort score` for decreasing suitability.
+
+Airmass uses the Kasten–Young (1989) relative optical approximation,
+with geometric altitude as an approximation to apparent altitude:
+https://doi.org/10.1364/AO.28.004735 . It is undefined below or at the
+geometric horizon; sample CSV cells are blank there. Event min/max/change
+refer to above-horizon samples over the entire requested window.
+Change means max minus min, not the signed start-to-end difference.
+
+Astropy's built-in solar-system ephemeris supplies topocentric Moon and Sun
+positions: https://docs.astropy.org/en/stable/api/astropy.coordinates.get_body.html .
+Lunar illumination is the apparent illuminated fraction (0–1) calculated
+from Sun–Moon elongation and distances. Target–Moon separation uses both
+directions in the same geometric AltAz frame. Moon altitude and separation
+are sampled at the existing cadence; no refraction or lunar limb correction.
+The terminal Moon column is minimum separation while the Moon's center is
+above the geometric horizon, or "down" if it is below throughout. The
+optional hard Moon constraint rejects events with any geometrically usable
+sample below the preferred separation while the Moon is above the horizon.
+It defaults off and does not change the geometric transit classification.
+
+The relative score is a weighted mean of six components in [0,1], multiplied
+by 100 and by the fraction of observation time with adjacent valid sample
+endpoints. The components use only usable samples for atmosphere and Moon:
+
+- Depth: min(1, depth / depth_reference_percent).
+- Brightness: linear from 1 at bright_vmag to 0 at faint_vmag, clipped.
+- Airmass: 0.7/max(1, maximum airmass) + 0.3/(1 + airmass range).
+- Moon: 1 minus the maximum of illumination × sqrt(max(0, sin(Moon altitude)))
+  × min(1, preferred separation / actual separation).
+- Timing: 1/(1 + max(midpoint sigma, absolute external disagreement) /
+  reference_timing_minutes); unknown sigma scores 0.25, unchecked is capped
+  at 0.5, and explicitly allowed timing risk scores 0.
+- Practicality: min(1, reference_observation_hours / required hours).
+
+Exports add all component values and unrounded score; the terminal rounds the
+score for display. A partial event loses credit for missing usable time, but
+a score is not a detection probability or a substitute for complete baselines.
+The lunar penalty is a heuristic, not a physical sky-brightness model.
+Comparison stars, weather, local sky brightness, saturation, field rotation,
+and the actual telescope noise still require manual assessment. Timing risk
+screening remains unchanged. Independent Swarthmore timing validation is
+still outstanding; cross-check predictions before observing.

@@ -35,6 +35,8 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--include-partial", action="store_true")
     plan.add_argument("--allow-timing-risk", action="store_true",
                       help="Include risky timing models, clearly labelled")
+    plan.add_argument("--sort", choices=("time", "score"),
+                      help="Sort by time or decreasing photometric suitability")
     plan.add_argument("--csv", type=Path)
     plan.add_argument("--json", type=Path)
     plan.add_argument("--samples", type=Path, help="Export sampled trajectories to CSV")
@@ -119,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             LOG.warning("ExoClock snapshot is stale; refresh before observing")
         if args.allow_timing_risk:
             config = replace(config, timing=replace(config.timing, allow_risk=True))
+        if args.sort:
+            config = replace(config, scoring=replace(config.scoring, sort_by=args.sort))
         candidates, rejected = plan(planets, start, end, config,
                                     include_partial=args.include_partial,
                                     external=external)
