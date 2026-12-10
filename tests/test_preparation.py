@@ -1,0 +1,125 @@
+"""Synthetic field and acquisition checks; no Gaia network required."""
+
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+import json
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+
+from exowindow.cli import parser
+from exowindow.config import load_config
+from exowindow.gaia import Field, Star, cache_path, load_field, query
+from exowindow.instrument import Instrument
+from exowindow.preparation import (assess_field, finding_svg, offsets,
+                                   rotation_span, export_preparation)
+
+STAMP = "2026-12-10T00:00:00+00:00"
+
+
+def star(id, ra, dec=0., g=11., **kwargs):
+    props = dict(color=0.8, ruwe=1.0, variability="NOT_AVAILABLE",
+                 duplicated=False, pmra=0., pmdec=0.)
+    props.update(kwargs)
+    return Star(str(id), ra, dec, g, **props)
+
+
+def test_nominal_geometry_storage():
+    p = Instrument()
+    assert p.fov_width_deg == pytest.approx(3.986, abs=0.01)
+    assert p.fov_height_deg == pytest.approx(2.243, abs=0.01)
+    assert p.plate_scale_arcsec == pytest.approx(3.7385, abs=0.001)
+    assert p.safe_radius_arcmin == pytest.approx(62.29, abs=0.1)
+    a = p.acquisition(120)
+    assert a["nominal_frames"] == 10
+    assert a["integration_seconds"] == 100
+    assert a["frame_bytes"] % 2880 == 0
+    assert a["reserved_bytes"] >= a["estimated_bytes"]
+    assert p.acquisition(9)["nominal_frames"] == 0
+    assert p.acquisition(10)["nominal_frames"] == 1
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"width_px": 0}, {"focal_length_mm": 0}, {"edge_margin_arcmin": 1000},
+    {"overhead_seconds": -1}, {"exposure_seconds": float("nan")},
+])
+def test_bad_instrument(kwargs):
+    with pytest.raises(ValueError):
+        Instrument(**kwargs)
+
+
+def test_wraparound_motion():
+    x,y = offsets((star(1,359.9), star(2,0.1), star(3,0.,pmra=3600.)),
+                  0.,0.,2026.)
+    assert x[0] == pytest.approx(-6.,abs=.001)
+    assert x[1] == pytest.approx(6.,abs=.001)
+    assert x[2] == pytest.approx(.6,abs=.001)
+    assert np.allclose(y,0)
+
+
+def test_comparison_filters_and_target_match():
+    field = Field((star(1,0.), star(2,.2), star(3,.4,g=12.),
+                   star(4,.6,variability="VARIABLE"), star(5,1.5),
+                   star(6,.8), star(7,.8001,g=14.),
+                   star(8,.9,ruwe=2.), star(9,.95,pmra=None)), STAMP)
+    result = assess_field(field,0,0,2026.,Instrument())
+    assert result["target_match"]["source_id"] == "1"
+    assert [s["source_id"] for s in result["comparisons"]] == ["2","3"]
+    assert result["comparisons"][0]["score"] > result["comparisons"][1]["score"]
+    ambiguous = Field((star(1,0.),star(2,.0001)),STAMP)
+    assert assess_field(ambiguous,0,0,2026.,Instrument())["target_match"] is None
+    assert assess_field(ambiguous,0,0,2026.,Instrument(),"1")["target_match"]["source_id"] == "1"
+
+
+def test_empty_field():
+    data = assess_field(Field((),STAMP),0,0,2026.,Instrument())
+    assert data["target_match"] is None
+    assert data["comparisons"] == []
+
+
+def test_rotation():
+    assert rotation_span([45,45],[180,180],41) == pytest.approx(0)
+    assert rotation_span([89.9],[180],41) is None
+    assert rotation_span([45,45],[179,181],41) < 10
+
+
+def test_cache_no_implicit_network(tmp_path, monkeypatch):
+    p = Instrument()
+    adql = query(0.,0.,p)
+    assert "gaiadr3.gaia_source" in adql
+    def fail(*a, **k):
+        raise AssertionError("Unexpected network request")
+    monkeypatch.setattr("exowindow.gaia.requests.post",fail)
+    with pytest.raises(FileNotFoundError):
+        load_field(tmp_path,0.,0.,p)
+    path = cache_path(tmp_path,adql)
+    path.write_text(json.dumps({"schema":1,"query":adql,"table":"gaiadr3.gaia_source",
+                                "downloaded_at":STAMP,"stars":[]}))
+    assert load_field(tmp_path,0.,0.,p).stars == ()
+
+
+def test_tap_overflow_rejected():
+    pytest.importorskip("astropy")
+    from exowindow.gaia import parse_response
+    with pytest.raises(ValueError,match="incomplete"):
+        parse_response(b'<VOTABLE><RESOURCE><INFO name="QUERY_STATUS" value="OVERFLOW"/></RESOURCE></VOTABLE>')
+
+
+def test_finding_svg(tmp_path):
+    p = Instrument()
+    from dataclasses import asdict
+    data = assess_field(Field((star(1,0.),star(2,.2)),STAMP),0,0,2026.,p)
+    data["instrument"] = asdict(p)
+    assert ET.fromstring(finding_svg(data)).tag.endswith("svg")
+    assert "C1" in finding_svg(data)
+    export_preparation([data],tmp_path/"prep.json")
+    assert json.loads((tmp_path/"prep.json").read_text())[0]["target_match"]["source_id"] == "1"
+
+
+def test_cli_and_config():
+    args = parser().parse_args(["plan","--prepare","--instrument","seestar-s30-pro",
+                                "--gaia-refresh","--prep-json","p.json"])
+    assert args.prepare and args.gaia_refresh
+    assert load_config(Path(__file__).parents[1]/"config.example.toml").instrument is None

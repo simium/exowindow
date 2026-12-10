@@ -1,6 +1,6 @@
 # ExoWindow — Exoplanet Transit Planner
 
-**Version 0.5.0 — offline observing reports; provisional, not scientifically validated.**
+**Version 0.6.0 — observation preparation; provisional, not scientifically validated.**
 
 CLI-first transit planning for ground-based observers with restricted azimuth and
 altitude windows. Designed for small telescopes, including smart telescopes, but
@@ -381,3 +381,75 @@ or sky-window information. Keep these local if private. Precise site latitude,
 longitude and height are not included as explicit fields. The dashboard is
 a snapshot, not a live forecast; re-run before observing and cross-check
 with Swarthmore. Scores and illustrative plots are not measured photometry.
+
+## v0.6.0: observation preparation
+
+First, explicitly download Gaia fields for the planned target (network required):
+
+```sh
+exowindow --all-ephemerides plan --target "HAT-P-32 b" --sort score \
+  --instrument seestar-s30-pro --prepare --gaia-refresh \
+  --prep-json output/preparation.json --finding-charts output/finding \
+  --html output/report.html
+```
+
+Later, repeat with `--offline` instead of `--gaia-refresh`. Gaia is never
+downloaded implicitly; normal planning is unchanged. The cache uses
+`.cache/gaia/` beside the NASA cache, keyed by exact cone query.
+Missing or failed fields yield an explicit unavailable status; the acquisition
+estimates still work. A failed refresh never overwrites an existing field.
+The query is pinned to Gaia DR3 for reproducibility, not a claim that DR3
+is the latest release. It requests all sources with G <= the configurable
+faint limit, not only preselected comparisons, and rejects TAP overflow or
+more than 50,000 rows. Lowering the faint cutoff can make crowding incomplete.
+The cache has no automatic expiry: it records its retrieval time and release.
+
+The optional `[instrument]` table in config.example.toml supports custom
+geometry and acquisition assumptions; the CLI profile overrides that table.
+The nominal S30 Pro telephoto geometry uses 160 mm focal length, 3840 × 2160
+pixels, 2.9 µm pitch, giving about 3.99° × 2.24° and 3.74 arcsec/pixel.
+Sources: https://us.seestar.com/products/seestar-s30-pro and
+https://www.sony-semicon.com/en/news/2021/2021062901.html .
+The actual saved FITS dimensions, optical calibration, image orientation,
+exposure controls and cadence must be checked on the instrument.
+
+Field positions are gnomonic offsets from the NASA coordinates, using Gaia
+DR3 J2016 positions and first-order proper motion to the event epoch where
+both components are available. No parallax/perspective acceleration.
+Target matching is positional only, requiring a nearby clearly closest
+source; use `--gaia-target-id SOURCE_ID` for one planned planet to resolve
+ambiguity manually. Verify the match against a plate-solved frame.
+Gaia G is not Johnson V. Comparison candidates use the matched Gaia target's G
+and BP-RP, not its NASA V magnitude. Missing target colour is explicitly flagged.
+Candidate cuts include magnitude/colour similarity, RUWE, duplication,
+known-variable flag, known proper motion and catalogue-neighbour crowding.
+The conservative circle is the short half-field minus a configurable margin,
+independent of detector rotation for a centered pointing. The shortlist
+score weights brightness (50%), colour (35%) and centrality (15%).
+Gaia NOT_AVAILABLE is not evidence of non-variability; crowding is incomplete
+below the catalogue cutoff or Gaia resolution. Inspect real FITS and
+differential light curves before choosing final comparison stars.
+
+The catalogue finding chart (SVG, also embedded in HTML) is north-up/east-left
+with a nominal zero-position-angle rectangle and the rotation-safe circle;
+it is not a real image or a prediction of the camera's absolute orientation.
+At most 2000 bright sources are displayed, but the complete cached field is used
+for screening. Parallactic-angle span is an approximate geometric rotation
+indicator for an alt-az mount, not measured detector rotation; near zenith
+it is reported as unknown. No drift, mosaics, recentering or EQ-mode tracking
+simulation is provided. Check the actual common footprint across the sequence.
+
+Exposure (10 s) and overhead (2 s) are editable planning assumptions, not
+device commands or proven SNR-optimal settings. Storage estimates assume
+one FITS image plane by default, 16-bit pixels, a 2880-byte header, padded
+data blocks, and 20% reserve. Actual header size, extra planes, compression,
+dropped frames and calibration files can change storage requirements.
+Use `--prep-json` for machine-readable details, `--finding-charts` for
+standalone SVG files and `--html` for the integrated preparation panel.
+Each event includes an acquisition checklist. No hardware commands are sent.
+Independent Swarthmore timing validation remains required.
+
+Gaia DR3 source schema:
+https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
+Gaia programmatic access:
+https://www.cosmos.esa.int/web/gaia-users/archive/programmatic-access

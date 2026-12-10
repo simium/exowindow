@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .timing import TimingPolicy
 from .quality import ScoringPolicy
+from .instrument import Instrument
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class Config:
     catalogue: CatalogueConfig
     timing: TimingPolicy = TimingPolicy()
     scoring: ScoringPolicy = ScoringPolicy()
+    instrument: Instrument | None = None
 
     def __post_init__(self) -> None:
         if self.search.require_preferred_alt and (
@@ -114,7 +116,7 @@ class Config:
 def load_config(path: Path) -> Config:
     with path.open("rb") as stream:
         raw = tomllib.load(stream)
-    unknown = raw.keys() - {"observatory", "search", "catalogue", "timing", "scoring"}
+    unknown = raw.keys() - {"observatory", "search", "catalogue", "timing", "scoring", "instrument"}
     if unknown:
         raise ValueError(f"Unknown configuration sections: {unknown}")
     cat = dict(raw.get("catalogue", {}))
@@ -125,4 +127,5 @@ def load_config(path: Path) -> Config:
         CatalogueConfig(path.resolve().parent / cache, **cat),
         TimingPolicy(**raw.get("timing", {})),
         ScoringPolicy(**raw.get("scoring", {})),
+        Instrument(**raw["instrument"]) if "instrument" in raw else None,
     )

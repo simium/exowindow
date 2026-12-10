@@ -49,6 +49,14 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--ics", type=Path, help="Export tentative calendar events")
     plan.add_argument("--ics-include-all", action="store_true",
                       help="Also export partial and timing-risk candidates")
+    plan.add_argument("--prepare", action="store_true", help="Prepare observation acquisition")
+    plan.add_argument("--instrument", choices=("seestar-s30-pro",),
+                      help="Select nominal instrument profile instead of TOML profile")
+    plan.add_argument("--gaia-refresh", action="store_true",
+                      help="Explicitly download Gaia DR3 fields (not with --offline)")
+    plan.add_argument("--gaia-target-id", help="Override ambiguous Gaia match; requires one planet")
+    plan.add_argument("--prep-json", type=Path, help="Export acquisition and comparison data")
+    plan.add_argument("--finding-charts", type=Path, help="Export catalogue finding charts as SVG")
     return root
 
 
@@ -71,6 +79,18 @@ def main(argv: list[str] | None = None) -> int:
             config = replace(config, catalogue=replace(
                 config.catalogue, all_ephemerides=True))
         from . import exoclock
+
+        if args.command == "plan":
+            preparation_requested = args.prepare or args.prep_json or args.finding_charts
+            if (args.gaia_refresh or args.gaia_target_id or args.instrument) and not preparation_requested:
+                raise ValueError("Instrument/Gaia options require --prepare, --prep-json or --finding-charts")
+            if args.gaia_refresh and args.offline:
+                raise ValueError("--gaia-refresh cannot be combined with --offline")
+            if args.instrument:
+                from .instrument import Instrument
+                config = replace(config, instrument=Instrument())
+            if preparation_requested and config.instrument is None:
+                raise ValueError("Select --instrument seestar-s30-pro or configure [instrument]")
 
         if args.command == "plan" and args.plots:
             try:
@@ -157,6 +177,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.plots:
             paths = export_plots(candidates, config, args.plots, args.plot_format)
             LOG.info("Wrote %d plot files to %s", len(paths), args.plots)
+        preparation = None
+        if preparation_requested:
+            from .preparation import prepare, export_preparation, export_finding_charts
+
+            if args.gaia_target_id and len({c.transit.planet.name for c in candidates}) != 1:
+                raise ValueError("--gaia-target-id requires exactly one candidate planet")
+            if args.gaia_target_id and not args.gaia_target_id.isascii():
+                raise ValueError("Invalid Gaia target source ID")
+            if args.gaia_target_id and not args.gaia_target_id.isdigit():
+                raise ValueError("Invalid Gaia target source ID")
+            preparation = prepare(candidates, config, refresh=args.gaia_refresh,
+                                  target_id=args.gaia_target_id)
+            for item in preparation:
+                LOG.info("Preparation %s: Gaia %s, %d comparisons, %d nominal frames, %.2f GiB reserved",
+                         item["planet"], item["gaia_status"], len(item["comparisons"]),
+                         item["acquisition"]["nominal_frames"],
+                         item["acquisition"]["reserved_bytes"]/2**30)
+            if args.prep_json:
+                export_preparation(preparation, args.prep_json)
+            if args.finding_charts:
+                count = export_finding_charts(preparation, args.finding_charts)
+                LOG.info("Wrote %d finding charts to %s", count, args.finding_charts)
         if args.html or args.ics:
             from .reports import export_html, export_calendar
 
@@ -164,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.html:
                 embedded = export_html(
                     rows, candidates, config, args.html,
-                    charts=not args.html_no_charts,
+                    charts=not args.html_no_charts, preparation=preparation,
                     include_all=args.ics_include_all, generated_at=generated,
                     search_start=start.utc.isot + "Z",
                     search_end=end.utc.isot + "Z",

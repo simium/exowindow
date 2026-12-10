@@ -57,3 +57,26 @@ bright_vmag = 8.0
 faint_vmag = 14.0
 reference_observation_hours = 4.0
 reference_timing_minutes = 5.0
+
+# Optional instrument configuration (nominal S30 Pro telephoto defaults).
+# Uncomment the table to use --prepare without --instrument.
+# [instrument]
+# name = "Seestar S30 Pro (telephoto)"
+# focal_length_mm = 160.0
+# width_px = 3840
+# height_px = 2160
+# pixel_um = 2.9
+# edge_margin_arcmin = 5.0
+# exposure_seconds = 10.0
+# overhead_seconds = 2.0
+# bytes_per_pixel = 2
+# planes = 1
+# storage_reserve_fraction = 0.20
+# catalogue_faint_g = 18.0
+# match_radius_arcsec = 8.0
+# crowding_arcsec = 20.0
+# blend_delta_g = 4.0
+# max_delta_g = 2.0
+# max_delta_color = 0.8
+# max_ruwe = 1.4
+# max_comparisons = 12
