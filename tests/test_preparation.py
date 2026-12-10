@@ -123,3 +123,46 @@ def test_cli_and_config():
                                 "--gaia-refresh","--prep-json","p.json"])
     assert args.prepare and args.gaia_refresh
     assert load_config(Path(__file__).parents[1]/"config.example.toml").instrument is None
+
+
+def test_valid_tap_votable_and_atomic_cache(tmp_path, monkeypatch):
+    pytest.importorskip("astropy")
+    from exowindow.gaia import parse_response
+
+    xml = b"""<?xml version="1.0"?>
+<VOTABLE version="1.3" xmlns="http://www.ivoa.net/xml/VOTable/v1.3">
+<RESOURCE type="results"><INFO name="QUERY_STATUS" value="OK"/>
+<TABLE>
+<FIELD name="source_id" datatype="long"/>
+<FIELD name="ra" datatype="double" unit="deg"/>
+<FIELD name="dec" datatype="double" unit="deg"/>
+<FIELD name="phot_g_mean_mag" datatype="float"/>
+<FIELD name="bp_rp" datatype="float"/>
+<FIELD name="ruwe" datatype="float"/>
+<FIELD name="phot_variable_flag" datatype="char" arraysize="*"/>
+<FIELD name="duplicated_source" datatype="boolean"/>
+<FIELD name="pmra" datatype="double"/>
+<FIELD name="pmdec" datatype="double"/>
+<DATA><TABLEDATA><TR><TD>1234567890123456789</TD><TD>0</TD><TD>0</TD>
+<TD>11</TD><TD>0.8</TD><TD>1</TD><TD>NOT_AVAILABLE</TD><TD>F</TD>
+<TD>0</TD><TD>0</TD></TR></TABLEDATA></DATA>
+</TABLE></RESOURCE></VOTABLE>"""
+    stars = parse_response(xml)
+    assert stars[0].source_id == "1234567890123456789"
+    assert stars[0].duplicated is False
+    assert stars[0].variability == "NOT_AVAILABLE"
+    class Response:
+        content = xml
+        def raise_for_status(self):
+            pass
+    response = Response()
+    monkeypatch.setattr("exowindow.gaia.requests.post",lambda *a, **k: response)
+    p = Instrument()
+    assert load_field(tmp_path,0.,0.,p,refresh=True).stars == stars
+    cache = cache_path(tmp_path,query(0.,0.,p))
+    previous = cache.read_bytes()
+    response.content = b"<html>temporary server failure"
+    with pytest.raises(ValueError,match="Invalid Gaia VOTable"):
+        load_field(tmp_path,0.,0.,p,refresh=True)
+    assert cache.read_bytes() == previous
+    assert load_field(tmp_path,0.,0.,p).stars == stars

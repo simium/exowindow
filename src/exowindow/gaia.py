@@ -87,13 +87,19 @@ def parse_response(content: bytes) -> tuple[Star, ...]:
     """Require successful TAP status and reject truncated/oversized fields."""
     from astropy.io.votable import parse_single_table
 
-    root = ElementTree.fromstring(content)
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError as exc:
+        raise ValueError("Invalid Gaia VOTable XML") from exc
     statuses = [e.get("value", "").upper() for e in root.iter()
                 if e.tag.rsplit("}", 1)[-1] == "INFO"
                 and e.get("name", "").upper() == "QUERY_STATUS"]
     if not statuses or any(s != "OK" for s in statuses):
         raise ValueError("Gaia TAP response incomplete or unsuccessful: " + repr(statuses))
-    table = parse_single_table(BytesIO(content)).to_table(use_names_over_ids=True)
+    try:
+        table = parse_single_table(BytesIO(content)).to_table(use_names_over_ids=True)
+    except (ValueError, TypeError, OSError, IndexError, KeyError) as exc:
+        raise ValueError("Invalid Gaia VOTable data") from exc
     if len(table) > LIMIT:
         raise ValueError("Gaia field exceeds row limit; lower catalogue_faint_g")
     if not set(COLUMNS).issubset(table.colnames):
