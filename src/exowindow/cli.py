@@ -40,6 +40,9 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--csv", type=Path)
     plan.add_argument("--json", type=Path)
     plan.add_argument("--samples", type=Path, help="Export sampled trajectories to CSV")
+    plan.add_argument("--plots", type=Path, help="Export observation plots to a directory")
+    plan.add_argument("--plot-format", choices=("png", "svg", "both"),
+                      default="both", help="Plot file format (default: both)")
     return root
 
 
@@ -62,6 +65,15 @@ def main(argv: list[str] | None = None) -> int:
             config = replace(config, catalogue=replace(
                 config.catalogue, all_ephemerides=True))
         from . import exoclock
+
+        if args.command == "plan" and args.plots:
+            try:
+                from .plots import export_plots
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Plotting requires Matplotlib; install with "
+                    "python -m pip install -e '.[plots]'"
+                ) from exc
 
         external_path = config.catalogue.cache_path.with_name("exoclock.json")
         if args.command == "exoclock":
@@ -136,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
             export(rows, args.json, "json")
         if args.samples:
             export_samples(candidates, args.samples, config)
+        if args.plots:
+            paths = export_plots(candidates, config, args.plots, args.plot_format)
+            LOG.info("Wrote %d plot files to %s", len(paths), args.plots)
         LOG.warning("Predictions are provisional; cross-check with Swarthmore.")
         return 0
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, ImportError) as exc:
