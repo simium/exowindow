@@ -516,3 +516,16 @@ query (ignoring whitespace/case) or a strictly recognized single-rectangle
 query with identical cone, columns, magnitude and row limits and bounds
 containing the canonical rectangle. The supplied query is stored in the cache;
 completeness is still user-attested.
+
+Manual import also accepts original gzip-compressed VOTables (.vot.gz),
+without manual decompression. Uncompressed XML is limited to 64 MiB.
+The cache retains SHA-256 hashes of both decoded XML and original input
+bytes. When the VOTable includes the executed ADQL, it is checked against
+the intended field as well as the user-supplied query. The original catalogue
+is still required to be complete and unmodified.
+Preparation reports enumerate all catalogued neighbours within the target
+crowding radius, including sources fainter than the comparison blend cut.
+They include G-band flux ratios and nominal pixel separations for inspection;
+no dilution correction is applied. These ratios are not instrument-specific
+photometry. Finding charts use smaller background symbols and label placement
+to improve dense-field readability.

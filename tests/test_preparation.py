@@ -260,7 +260,7 @@ def test_manual_field_import_and_rejections(tmp_path, monkeypatch):
     q = tmp_path / "field.adql"
     q.write_text(adql + "\n")
     v = tmp_path / "field.vot"
-    v.write_bytes(b"mock original VOTable")
+    v.write_bytes(b"<VOTABLE/>")
     directory = tmp_path / "cache"
     stars = (star(1, 359.9), star(2, 0.1))
     monkeypatch.setattr(gaia, "parse_response", lambda _: stars)
@@ -334,3 +334,50 @@ def test_manually_optimized_query_equivalence():
                     source.replace("TOP 50001","TOP 100"),
                     source + " AND ruwe < 1.4"):
         assert not _equivalent_import_query(altered,canonical,ra,dec,p)
+
+
+
+def test_gzip_import_and_embedded_query(tmp_path, monkeypatch):
+    import gzip
+    from hashlib import sha256
+    from xml.sax.saxutils import quoteattr
+    from exowindow import gaia
+    profile = Instrument()
+    adql = gaia.query(0.,0.,profile)
+    q = tmp_path / "field.adql"
+    q.write_text(adql)
+    v = tmp_path / "field.vot.gz"
+    content = ("<VOTABLE><INFO name='QUERY' value=" + quoteattr(adql) +
+               "/></VOTABLE>").encode()
+    original = gzip.compress(content)
+    v.write_bytes(original)
+    monkeypatch.setattr(gaia, "parse_response", lambda b: (star(1,0.),)
+                        if b.startswith(b"<VOTABLE>") else ())
+    directory = tmp_path / "cache"
+    gaia.import_field(directory,0.,0.,profile,v,q)
+    cache = gaia.cache_path(directory,adql)
+    previous = cache.read_bytes()
+    meta = json.loads(previous)
+    assert meta["import_sha256"] == sha256(content).hexdigest()
+    assert meta["import_original_sha256"] == sha256(original).hexdigest()
+    v.write_bytes(gzip.compress(content.replace(b"50001",b"10")))
+    with pytest.raises(ValueError,match="Embedded TAP query"):
+        gaia.import_field(directory,0.,0.,profile,v,q)
+    v.write_bytes(b"\x1f\x8b")
+    with pytest.raises(ValueError,match="Invalid gzip"):
+        gaia.import_field(directory,0.,0.,profile,v,q)
+    assert cache.read_bytes() == previous
+
+
+def test_faint_target_neighbor_is_reported():
+    from exowindow.preparation import assess_field
+    field = Field((star(1,0.), star(2,3/3600,g=17.),
+                   star(3,.2)),STAMP)
+    data = assess_field(field,0,0,2027.,Instrument())
+    assert len(data["target_neighbors"]) == 1
+    n = data["target_neighbors"][0]
+    assert n["source_id"] == "2"
+    assert n["separation_arcsec"] == pytest.approx(3,abs=.001)
+    assert n["g_flux_ratio"] == pytest.approx(10**(-.4*6))
+    assert n["separation_nominal_pixels"] < 1
+    assert [s["source_id"] for s in data["comparisons"]] == ["3"]

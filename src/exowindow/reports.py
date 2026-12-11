@@ -468,6 +468,18 @@ def _preparation_html(data: dict) -> str:
         ("With reserve", _number(a["reserved_bytes"]/2**30, 2, " GiB")),
     ])
     warning = "".join(f"<li>{_h(w)}</li>" for w in data["warnings"])
+    neighbors = data.get("target_neighbors", [])
+    neighbor_rows = "".join("<tr>" + "".join(f"<td>{_h(v)}</td>" for v in
+        (s["source_id"], _number(s["g"], 3), _number(s["separation_arcsec"], 2),
+         _number(s["separation_nominal_pixels"], 2),
+         _number(s["g_flux_ratio"]*100, 3, "%"))) + "</tr>" for s in neighbors)
+    neighbor_html = ""
+    if neighbors:
+        neighbor_html = ('<h3>Target neighbours</h3><div class="table-wrap"><table>'
+                         '<thead><tr><th>Gaia DR3 ID</th><th>G</th><th>Separation (″)</th>'
+                         '<th>Nominal pixels</th><th>G flux / target</th></tr></thead>'
+                         f'<tbody>{neighbor_rows}</tbody></table></div>'
+                         '<p class="muted">Catalogue G-band estimate only; not an applied dilution correction.</p>')
     table = "".join("<tr>" + "".join(f"<td>{_h(v)}</td>" for v in
         (s["label"], s["source_id"], _number(s["g"]), _number(s["color"]),
          _number(s["east_arcmin"], 2), _number(s["north_arcmin"], 2),
@@ -480,7 +492,7 @@ def _preparation_html(data: dict) -> str:
                  'nominal detector position angle only.</figcaption></figure>')
     checklist = "".join(f"<li>{_h(item)}</li>" for item in data["checklist"])
     return f"""<details><summary>Observation preparation</summary>{meta}
-<ul>{warning}</ul><h3>Comparison shortlist (unverified)</h3>
+<ul>{warning}</ul>{neighbor_html}<h3>Comparison shortlist (unverified)</h3>
 <div class="table-wrap"><table><thead><tr><th>Label</th><th>Gaia DR3 ID</th>
 <th>G</th><th>BP-RP</th><th>East (′)</th><th>North (′)</th><th>Score</th></tr></thead>
 <tbody>{table}</tbody></table></div>{chart}<h3>Acquisition checklist</h3>

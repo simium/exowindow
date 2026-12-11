@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+import gzip
 from io import BytesIO
 import json
 import logging
@@ -309,7 +310,8 @@ def load_field(directory: Path, ra: float, dec: float, instrument: Instrument,
 
 def _save_field(directory: Path, adql: str, stars: tuple[Star, ...],
                 provider: str, *, import_sha256: str | None = None,
-                source_query: str | None = None) -> Field:
+                source_query: str | None = None,
+                original_sha256: str | None = None) -> Field:
     path = cache_path(directory, adql)
     stamp = datetime.now(timezone.utc).isoformat()
     raw = {"schema": SCHEMA, "query": adql, "table": TABLE,
@@ -319,6 +321,7 @@ def _save_field(directory: Path, adql: str, stars: tuple[Star, ...],
         raw["import_sha256"] = import_sha256
         raw["coverage_attestation"] = "User supplied result of equivalent field query"
         raw["import_query"] = source_query
+        raw["import_original_sha256"] = original_sha256
     directory.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
@@ -348,8 +351,27 @@ def import_field(directory: Path, ra: float, dec: float, instrument: Instrument,
     source_query = query_file.read_text(encoding="utf-8").strip()
     if not _equivalent_import_query(source_query, adql, ra, dec, instrument):
         raise ValueError("Imported query does not match the selected field/profile; export --gaia-query again")
-    content = votable.read_bytes()
+    original = votable.read_bytes()
+    try:
+        # Detect gzip by magic bytes, not filename; bound decompressed size.
+        if original.startswith(b"\x1f\x8b"):
+            with gzip.GzipFile(fileobj=BytesIO(original)) as stream:
+                content = stream.read(64 * 1024 * 1024 + 1)
+        else:
+            content = original
+    except (OSError, EOFError) as exc:
+        raise ValueError("Invalid gzip-compressed Gaia VOTable") from exc
+    if len(content) > 64 * 1024 * 1024:
+        raise ValueError("Imported VOTable exceeds 64 MiB uncompressed limit")
     stars = parse_response(content)
+    # ESA embeds the executed ADQL in the original result. Verify it when
+    # present, rather than relying solely on the user's sidecar query.
+    root = ElementTree.fromstring(content)
+    embedded = [e.get("value", "") or (e.text or "") for e in root.iter()
+                if e.tag.rsplit("}", 1)[-1] == "INFO"
+                and e.get("name", "").upper() == "QUERY"]
+    if any(not _equivalent_import_query(q, adql, ra, dec, instrument) for q in embedded):
+        raise ValueError("Embedded TAP query does not match the requested field/profile")
     if not stars:
         raise ValueError("Cannot import an empty Gaia field for a known target")
     r = np.deg2rad([s.ra for s in stars])
@@ -364,4 +386,5 @@ def import_field(directory: Path, ra: float, dec: float, instrument: Instrument,
         raise ValueError("Imported Gaia rows exceed the requested magnitude cutoff")
     return _save_field(directory, adql, stars,
                        "Manual DR3 TAP import (coverage user-attested)",
-                       import_sha256=sha256(content).hexdigest(), source_query=source_query)
+                       import_sha256=sha256(content).hexdigest(), source_query=source_query,
+                       original_sha256=sha256(original).hexdigest())

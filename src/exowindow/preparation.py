@@ -86,7 +86,8 @@ def assess_field(field: Field, ra: float, dec: float, year: float,
         "gaia_status": "available", "gaia_snapshot": field.downloaded_at,
         "gaia_provider": field.provider,
         "gaia_sources": len(stars), "position_epoch_jyear": year,
-        "target_match": None, "comparisons": [], "chart_stars": [],
+        "target_match": None, "target_neighbors": [], "target_neighbor_g_flux_ratio": None,
+        "comparisons": [], "chart_stars": [],
         "warnings": [],
     }
     warnings = result["warnings"]
@@ -129,8 +130,27 @@ def assess_field(field: Field, ra: float, dec: float, year: float,
         return bool(np.any((distances < crowd_radius)
                            & (np.arange(len(stars)) != i)
                            & (mags <= stars[i].g + profile.blend_delta_g)))
+    # Report every catalogued neighbour within the diagnostic radius, even
+    # if too faint to trip the comparison-star rejection threshold.
+    target_dist = np.hypot(x - x[ti], y - y[ti])
+    nearby = np.flatnonzero((target_dist < crowd_radius)
+                            & (np.arange(len(stars)) != ti))
+    for i in sorted(nearby, key=lambda j: target_dist[j]):
+        flux_ratio = 10.0 ** (-0.4 * (stars[i].g - target.g))
+        result["target_neighbors"].append({
+            **_star_info(stars[i], x[i], y[i]),
+            "separation_arcsec": float(target_dist[i] * 60),
+            "delta_g": stars[i].g - target.g,
+            "g_flux_ratio": flux_ratio,
+            "separation_nominal_pixels": float(target_dist[i] * 60 / profile.plate_scale_arcsec),
+        })
+    result["target_neighbor_g_flux_ratio"] = sum(
+        item["g_flux_ratio"] for item in result["target_neighbors"])
+    if len(nearby):
+        warnings.append("Gaia resolves nearby target neighbours: inspect target aperture and dilution. "
+                        "G-band flux ratios are illustrative, not a Seestar passband correction.")
     if crowded(ti):
-        warnings.append("Gaia resolves a nearby target neighbour: inspect target aperture and dilution.")
+        warnings.append("At least one target neighbour meets the configured bright-blend threshold.")
     if target.g + profile.blend_delta_g > profile.catalogue_faint_g:
         warnings.append("Target crowding check is limited by the Gaia magnitude cutoff.")
     if target_id is not None:
@@ -195,7 +215,8 @@ def prepare(candidates, config, *, refresh: bool = False,
         if field is None:
             data = {"gaia_status": "unavailable", "gaia_snapshot": None, "gaia_provider": None,
                     "gaia_sources": 0, "position_epoch_jyear": year,
-                    "target_match": None, "comparisons": [], "chart_stars": [],
+                    "target_match": None, "target_neighbors": [], "target_neighbor_g_flux_ratio": None,
+                    "comparisons": [], "chart_stars": [],
                     "warnings": ["No usable Gaia field cache. Use --gaia-refresh online or --gaia-query and --gaia-import offline."]}
         else:
             data = assess_field(field, *key, year, profile, target_id)
@@ -239,12 +260,30 @@ def finding_svg(data: dict) -> str:
     for s in data["chart_stars"]:
         x, y = position(s)
         if 35 <= x <= 605 and 35 <= y <= 605:
-            radius = float(np.clip(1.0+(profile.catalogue_faint_g-s["g"])*0.45, 1, 5))
-            marks.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius:.2f}" fill="#8694a4"/>')
-    for s in data["comparisons"]:
-        x, y = position(s)
-        marks.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="7" fill="none" stroke="#146b53" stroke-width="2"/>'
-                     f'<text x="{x+9:.2f}" y="{y-7:.2f}" fill="#146b53" font-size="12">{escape(s["label"])}</text>')
+            radius = float(np.clip(0.55+(profile.catalogue_faint_g-s["g"])*0.23, 0.55, 3.0))
+            marks.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius:.2f}" fill="#8694a4" opacity="0.62"/>')
+    # Reserve the target and comparison markers, then place labels without
+    # overlap where practical. White text halos separate labels from stars.
+    points = [position(s) for s in data["comparisons"]]
+    occupied = [(x-9, y-9, x+9, y+9) for x, y in points + [(cx, cy)]]
+    def intersects(a, b):
+        return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+    for s, (x, y) in zip(data["comparisons"], points, strict=True):
+        label = escape(s["label"])
+        width = 8 * len(label) + 4
+        options = [(x+10,y-9), (x+10,y+17), (x-width-10,y-9),
+                   (x-width-10,y+17), (x+17,y+4), (x-width-17,y+4),
+                   (x+18,y-25), (x-width-18,y+28)]
+        for lx, ly in options:
+            rect = (lx-2, ly-13, lx+width, ly+3)
+            if (rect[0] >= 22 and rect[2] <= 618 and rect[1] >= 40
+                    and rect[3] <= 600 and not any(intersects(rect, o) for o in occupied)):
+                break
+        occupied.append((lx-2, ly-13, lx+width, ly+3))
+        marks.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="6" fill="white" fill-opacity="0.7" stroke="#146b53" stroke-width="2"/>'
+                     f'<path d="M{x:.2f} {y:.2f} L{lx+width/2:.2f} {ly-5:.2f}" stroke="#146b53" stroke-width="0.65" opacity="0.7"/>'
+                     f'<text x="{lx:.2f}" y="{ly:.2f}" fill="#146b53" stroke="white" stroke-width="3" '
+                     f'paint-order="stroke fill" font-weight="bold" font-size="12">{label}</text>')
     target = data["target_match"]
     if target:
         x, y = position(target)
@@ -264,7 +303,7 @@ def finding_svg(data: dict) -> str:
             '<text x="16" y="325" font-size="14">E</text>'
             '<text x="610" y="325" font-size="14">W</text>'
             '<text x="320" y="625" text-anchor="middle" font-size="14">S</text>'
-            '<text x="320" y="648" text-anchor="middle" font-size="12">Blue: nominal PA=0° · green: safe circle · grey: catalogue boundary (comparison mode)</text>'
+            '<text x="320" y="648" text-anchor="middle" font-size="12">Blue: detector PA=0° · green: safe circle · grey: catalogue boundary</text>'
             '<text x="320" y="666" text-anchor="middle" font-size="12">Red: pointing center / target · green: candidate comparisons</text>'
             '</g></svg>')
 
