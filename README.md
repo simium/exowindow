@@ -529,3 +529,45 @@ They include G-band flux ratios and nominal pixel separations for inspection;
 no dilution correction is applied. These ratios are not instrument-specific
 photometry. Finding charts use smaller background symbols and label placement
 to improve dense-field readability.
+
+
+### Practice sessions (v0.6.1)
+
+Find short sessions even when no predicted transit is occurring:
+
+
+```bash
+exowindow --config config.allsky.toml --all-ephemerides practice --offline \
+    --start 2026-12-11T19:00:00+01:00 --hours 12 --minutes 30 --limit 10 \
+    --json output/practice.json
+```
+
+The planner searches the usable cached NASA host records, deduplicates by host,
+and selects one highest-scoring complete sampled session per host. The session
+must stay within configured altitude, azimuth and darkness bounds; mandatory
+preferred altitude and Moon separation are respected. Brightness limit is
+retained, but transit depth, duration, TTV, timing uncertainty and ExoClock
+filters do not apply. This is not a prediction that a transit is occurring
+or absent. No weather or measured instrument precision is inferred.
+
+Practice score = 45% brightness (existing magnitude anchors), 35% atmosphere
+(existing worst-airmass/change heuristic), 20% lunar conditions (existing
+Moon interference heuristic). Scores are not directly comparable to transit
+scores. Search starts are sampled on a grid with spacing no greater than
+60 seconds or the configured sample interval (practice requires at least
+5 seconds configured); exact session duration is preserved. Search horizon
+is at most 24 hours.
+
+
+```bash
+exowindow --config config.allsky.toml --all-ephemerides practice --offline \
+    --target HAT-P-32 --minutes 30 --instrument seestar-s30-pro --prepare \
+    --prep-json output/practice-preparation.json --finding-charts output/practice-finding
+```
+
+Gaia preparation only reads caches for the shortlist. Missing fields are
+reported as unavailable, not unsuitable. For a single explicitly selected
+target, use the same --gaia-query or --gaia-import / --gaia-import-query
+workflow as transit planning. No implicit Gaia downloads. The practice
+midpoint is the session midpoint, not an ephemeris midpoint. Preparation
+includes nominal acquisition estimates and finding charts where available.

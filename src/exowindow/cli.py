@@ -66,6 +66,24 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--gaia-target-id", help="Override ambiguous Gaia match; requires one planet")
     plan.add_argument("--prep-json", type=Path, help="Export acquisition and comparison data")
     plan.add_argument("--finding-charts", type=Path, help="Export catalogue finding charts as SVG")
+    practice = commands.add_parser("practice", help="Find short observing sessions without transit predictions")
+    mode = practice.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true")
+    mode.add_argument("--refresh", action="store_true")
+    practice.add_argument("--start", help="ISO timestamp with explicit UTC offset; default now")
+    practice.add_argument("--hours", type=float, default=12., help="Search horizon in hours (max 24)")
+    practice.add_argument("--minutes", type=float, default=30., help="Exact session duration in minutes")
+    practice.add_argument("--limit", type=int, default=10)
+    practice.add_argument("--target", help="Case-insensitive host or planet name substring")
+    practice.add_argument("--json", type=Path)
+    practice.add_argument("--prepare", action="store_true", help="Use cached Gaia fields for the shortlist")
+    practice.add_argument("--instrument", choices=("seestar-s30-pro",))
+    practice.add_argument("--prep-json", type=Path)
+    practice.add_argument("--finding-charts", type=Path)
+    gaia = practice.add_mutually_exclusive_group()
+    gaia.add_argument("--gaia-query", type=Path)
+    gaia.add_argument("--gaia-import", type=Path)
+    practice.add_argument("--gaia-import-query", type=Path)
     return root
 
 
@@ -147,6 +165,10 @@ def main(argv: list[str] | None = None) -> int:
 
         # Disable IERS downloads in offline mode; bundled IERS data may be stale.
         iers.conf.auto_download = not args.offline
+        if args.command == "practice":
+            from .practice import run
+            return run(args, snapshot.planets, config,
+                       Time(parse_start(args.start), scale="utc"))
         if args.days is not None:
             config = replace(config, search=replace(config.search, days=args.days))
         start = Time(parse_start(args.start), scale="utc")
