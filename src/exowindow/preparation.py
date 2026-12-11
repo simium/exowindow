@@ -282,8 +282,10 @@ def finding_svg(data: dict) -> str:
         occupied.append((lx-2, ly-13, lx+width, ly+3))
         marks.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="6" fill="white" fill-opacity="0.7" stroke="#146b53" stroke-width="2"/>'
                      f'<path d="M{x:.2f} {y:.2f} L{lx+width/2:.2f} {ly-5:.2f}" stroke="#146b53" stroke-width="0.65" opacity="0.7"/>'
-                     f'<text x="{lx:.2f}" y="{ly:.2f}" fill="#146b53" stroke="white" stroke-width="3" '
-                     f'paint-order="stroke fill" font-weight="bold" font-size="12">{label}</text>')
+                     f'<rect x="{lx-2:.2f}" y="{ly-13:.2f}" width="{width+2:.2f}" height="16" '
+                     'rx="2" fill="white" fill-opacity="0.94"/>'
+                     f'<text x="{lx:.2f}" y="{ly:.2f}" fill="#146b53" '
+                     f'font-weight="bold" font-size="12">{label}</text>')
     target = data["target_match"]
     if target:
         x, y = position(target)

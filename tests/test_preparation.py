@@ -381,3 +381,18 @@ def test_faint_target_neighbor_is_reported():
     assert n["g_flux_ratio"] == pytest.approx(10**(-.4*6))
     assert n["separation_nominal_pixels"] < 1
     assert [s["source_id"] for s in data["comparisons"]] == ["3"]
+
+
+def test_finding_labels_use_portable_svg_background():
+    from dataclasses import asdict
+    p = Instrument()
+    data = assess_field(Field((star(1,0.),star(2,.2)),STAMP),0,0,2026.,p)
+    data["instrument"] = asdict(p)
+    root = ET.fromstring(finding_svg(data))
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    label = next(t for t in root.findall(".//s:text",ns) if t.text == "C1")
+    assert label.get("fill") == "#146b53"
+    assert label.get("stroke") is None
+    assert label.get("paint-order") is None
+    assert any(r.get("fill") == "white" and r.get("rx") == "2"
+               for r in root.findall(".//s:rect",ns))
