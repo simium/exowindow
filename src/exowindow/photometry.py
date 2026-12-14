@@ -69,6 +69,9 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 def run(args):
+    if args.action == "aperture":
+        from .aperture import run as run_aperture
+        return run_aperture(args)
     if args.action == "identify":
         from .absolute_wcs import run as run_identification
         return run_identification(args)
@@ -161,3 +164,19 @@ def add_parser(commands):
     identify.add_argument("--fwhm", type=float, default=3., help="Stack detection FWHM in pixels")
     identify.add_argument("--threshold", type=float, default=5.)
     identify.add_argument("--max-stars", type=int, default=600)
+
+    aperture = actions.add_parser("aperture", help="Forced native green-pixel aperture photometry")
+    aperture.add_argument("observation", type=Path)
+    aperture.add_argument("--registration", type=Path, required=True)
+    aperture.add_argument("--astrometry", type=Path, required=True)
+    aperture.add_argument("--stack", type=Path, required=True)
+    aperture.add_argument("--target-gaia-id", required=True)
+    aperture.add_argument("--gaia", type=Path, help="Override path to the exact previously validated Gaia file")
+    aperture.add_argument("--output", type=Path, required=True)
+    aperture.add_argument("--exposure", type=float)
+    aperture.add_argument("--assume-utc", action="store_true")
+    aperture.add_argument("--radii", type=float, nargs="+", default=[3.,4.,5.,6.,8.])
+    aperture.add_argument("--sky-inner", type=float, default=12.)
+    aperture.add_argument("--sky-outer", type=float, default=20.)
+    aperture.add_argument("--comparisons", type=int, default=30)
+    aperture.add_argument("--peak-warning", type=int, default=50000)
