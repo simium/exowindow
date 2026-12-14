@@ -4,7 +4,6 @@ import gzip
 import json
 import logging
 from hashlib import sha256
-from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from astropy.stats import sigma_clipped_stats
@@ -123,7 +122,13 @@ def run(args):
         raise ValueError("No cached Gaia fields; supply --gaia with the original VOTable or cache JSON")
     best = None
     for path in paths:
-        stars = load_gaia(path)
+        try:
+            stars = load_gaia(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if args.gaia:
+                raise
+            LOG.warning("Skipping unusable Gaia cache %s: %s", path, exc)
+            continue
         # Exclude sources far from the detector before TAN-SIP inversion.
         center = wcs.pixel_to_world(width/2,height/2)
         from astropy.coordinates import SkyCoord
@@ -167,8 +172,11 @@ def run(args):
                            gaia_ra_deg=s.ra,gaia_dec_deg=s.dec,wcs_residual_px=d)
         output.append(row)
     identified = [r for r in output if r["status"]=="matched"]
-    if len(identified)<12:
-        raise ValueError("Insufficient reference stars identified in Gaia")
+    required = max(12, int(np.ceil(.25*len(pairs))))
+    if len(identified)<required:
+        raise ValueError(f"Only {len(identified)}/{len(pairs)} aligned reference stars identified in Gaia; need {required}. Check WCS and catalogue coverage.")
+    if np.median([r["wcs_residual_px"] for r in identified])>1.5:
+        raise ValueError("Gaia residual median exceeds 1.5 pixels; inspect stack WCS")
     target = next((r["star_id"] for r in identified if r["gaia_source_id"]==args.target_gaia_id),None)
     summary = dict(stack=args.stack.name,gaia_file=str(path),gaia_sha256=sha256(path.read_bytes()).hexdigest(),
                    gaia_epoch_jyear=2016.,position_epoch_jyear=year,
