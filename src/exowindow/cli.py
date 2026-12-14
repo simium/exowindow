@@ -66,6 +66,8 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--gaia-target-id", help="Override ambiguous Gaia match; requires one planet")
     plan.add_argument("--prep-json", type=Path, help="Export acquisition and comparison data")
     plan.add_argument("--finding-charts", type=Path, help="Export catalogue finding charts as SVG")
+    from .photometry import add_parser
+    add_parser(commands)
     return root
 
 
@@ -83,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s: %(message)s")
     try:
+        if args.command == "photometry":
+            from .photometry import run
+            return run(args)
         config = load_config(args.config)
         if args.all_ephemerides:
             config = replace(config, catalogue=replace(
