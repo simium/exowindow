@@ -69,6 +69,9 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 def run(args):
+    if args.action == "differential":
+        from .differential import run as run_differential
+        return run_differential(args)
     if args.action == "aperture":
         from .aperture import run as run_aperture
         return run_aperture(args)
@@ -180,3 +183,10 @@ def add_parser(commands):
     aperture.add_argument("--sky-outer", type=float, default=20.)
     aperture.add_argument("--comparisons", type=int, default=30)
     aperture.add_argument("--peak-warning", type=int, default=50000)
+
+    differential = actions.add_parser("differential", help="Construct fixed-ensemble differential light curves")
+    differential.add_argument("apertures", type=Path)
+    differential.add_argument("--output", type=Path, required=True)
+    differential.add_argument("--radius", type=float)
+    differential.add_argument("--comparisons", type=int, default=15)
+    differential.add_argument("--bins", type=float, nargs="+", default=[60.,120.,300.,600.])
