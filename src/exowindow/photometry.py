@@ -6,12 +6,17 @@ from pathlib import Path
 import math
 import numpy as np
 from astropy.io import fits
+from astropy.stats import sigma_clipped_stats
 from astropy.time import Time, TimeDelta
 from importlib.metadata import version
 
 def statistics(data):
     median = float(np.median(data))
-    return dict(minimum=int(data.min()), maximum=int(data.max()),
+    # Deterministic subsample for robust global background, not local stellar sky.
+    sample = data[::5, ::5] if data.ndim == 2 else data
+    _, sky, scatter = sigma_clipped_stats(sample, sigma=3, maxiters=5)
+    return dict(background_adu=float(sky), background_std_adu=float(scatter),
+                minimum=int(data.min()), maximum=int(data.max()),
                 median=median, mad=float(np.median(np.abs(data.astype(np.float32)-median))),
                 mean=float(data.mean()), std=float(data.std()),
                 clipped=int(np.count_nonzero(data == 65535)),
@@ -57,9 +62,9 @@ def inventory(root, assume_utc=False):
         raise ValueError("No individual FITS exposures found")
     return rows
 
-def write_csv(path, rows):
+def write_csv(path, rows, fields=None):
     with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(f, fieldnames=fields or list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -83,6 +88,8 @@ def run(args):
     out = args.output.resolve()
     if out == root.resolve() or root.resolve() in out.parents:
         raise ValueError("Output must be outside observation directory")
+    if args.plots:
+        from matplotlib import pyplot  # Fail before reading the dataset if unavailable.
     planes = []
     for row in selected:
         data = fits.getdata(root / "lights" / row["file"])
@@ -102,9 +109,10 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
     write_csv(out / "frames.csv", selected)
     write_csv(out / "bayer_statistics.csv", planes)
-    if cadence:
-        write_csv(out / "cadence.csv", cadence)
+    write_csv(out / "cadence.csv", cadence, fields=["file", "interval_s", "gap_s"])
     (out / "summary.json").write_text(json.dumps(summary, indent=2)+"\n", encoding="utf-8")
+    from .photometry_reports import report
+    report(out, summary, selected, planes, cadence, plots=args.plots)
     print(json.dumps(summary, indent=2))
     return 0
 
@@ -118,3 +126,4 @@ def add_parser(commands):
         if action == "characterize":
             sub.add_argument("--exposure", type=float)
             sub.add_argument("--output", type=Path, required=True)
+            sub.add_argument("--plots", action="store_true", help="Generate PNG charts (requires .[plots])")
