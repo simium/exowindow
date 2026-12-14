@@ -69,6 +69,9 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 def run(args):
+    if args.action == "register":
+        from .registration import run as run_registration
+        return run_registration(args)
     if args.action == "quality":
         from .star_quality import run as run_quality
         return run_quality(args)
@@ -137,3 +140,10 @@ def add_parser(commands):
             sub.add_argument("--fwhm", type=float, default=2., help="Detection FWHM in green superpixels")
             sub.add_argument("--threshold", type=float, default=5.)
             sub.add_argument("--max-stars", type=int, default=300)
+
+    register = actions.add_parser("register", help="Register existing stellar quality catalogues")
+    register.add_argument("catalogue", type=Path, help="Directory containing stars.csv and frame_quality.csv")
+    register.add_argument("--output", type=Path, required=True)
+    register.add_argument("--reference", help="Reference frame filename (default: first usable frame)")
+    register.add_argument("--tolerance", type=float, default=2., help="Matching tolerance in native pixels")
+    register.add_argument("--min-matches", type=int, default=12)
