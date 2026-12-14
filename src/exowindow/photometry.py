@@ -69,6 +69,9 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 def run(args):
+    if args.action == "quality":
+        from .star_quality import run as run_quality
+        return run_quality(args)
     root = args.observation
     rows = inventory(root, args.assume_utc)
     stacks = []
@@ -119,7 +122,7 @@ def run(args):
 def add_parser(commands):
     p = commands.add_parser("photometry", help="Characterize individual FITS exposures")
     actions = p.add_subparsers(dest="action", required=True)
-    for action in ("inspect", "characterize"):
+    for action in ("inspect", "characterize", "quality"):
         sub = actions.add_parser(action)
         sub.add_argument("observation", type=Path)
         sub.add_argument("--assume-utc", action="store_true")
@@ -127,3 +130,10 @@ def add_parser(commands):
             sub.add_argument("--exposure", type=float)
             sub.add_argument("--output", type=Path, required=True)
             sub.add_argument("--plots", action="store_true", help="Generate PNG charts (requires .[plots])")
+        if action == "quality":
+            sub.add_argument("--exposure", type=float)
+            sub.add_argument("--output", type=Path, required=True)
+            sub.add_argument("--stride", type=int, default=1)
+            sub.add_argument("--fwhm", type=float, default=2., help="Detection FWHM in green superpixels")
+            sub.add_argument("--threshold", type=float, default=5.)
+            sub.add_argument("--max-stars", type=int, default=300)
