@@ -69,6 +69,9 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 def run(args):
+    if args.action == "identify":
+        from .absolute_wcs import run as run_identification
+        return run_identification(args)
     if args.action == "register":
         from .registration import run as run_registration
         return run_registration(args)
@@ -147,3 +150,14 @@ def add_parser(commands):
     register.add_argument("--reference", help="Reference frame filename (default: first usable frame)")
     register.add_argument("--tolerance", type=float, default=2., help="Matching tolerance in native pixels")
     register.add_argument("--min-matches", type=int, default=12)
+
+    identify = actions.add_parser("identify", help="Identify registered stars using stack WCS and offline Gaia DR3")
+    identify.add_argument("registration", type=Path)
+    identify.add_argument("--stack", type=Path, required=True)
+    identify.add_argument("--gaia", type=Path, help="Gaia cache JSON or original TAP VOTable; default: search configured cache")
+    identify.add_argument("--output", type=Path, required=True)
+    identify.add_argument("--target-gaia-id", help="Optional explicitly confirmed Gaia source ID")
+    identify.add_argument("--radius", type=float, default=2.5, help="Gaia match radius in native pixels")
+    identify.add_argument("--fwhm", type=float, default=3., help="Stack detection FWHM in pixels")
+    identify.add_argument("--threshold", type=float, default=5.)
+    identify.add_argument("--max-stars", type=int, default=600)
